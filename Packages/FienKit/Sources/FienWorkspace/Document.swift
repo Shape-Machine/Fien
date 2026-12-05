@@ -1,0 +1,254 @@
+import AppKit
+import Foundation
+import Observation
+import FienBuffer
+import FienEditor
+import FienEditorView
+import FienSettings
+import FienSyntax
+
+/// An open text document: file identity, encoding, editor state, syntax and decorations.
+@MainActor
+@Observable
+public final class Document: Identifiable {
+    /// What a tab shows: a text file, or a built-in page such as Settings.
+    public enum Kind: Sendable { case text, settings }
+
+    public let id: UUID
+    public internal(set) var kind: Kind = .text
+    public private(set) var url: URL?
+    public var untitledName: String
+    public let editor: Editor
+    public private(set) var language: Language
+    public var encoding: TextEncoding
+    public var lineEnding: LineEnding
+    public private(set) var isMapped: Bool
+    public private(set) var isLargeFile: Bool
+    public private(set) var looksBinary: Bool
+    /// Bumped on every edit/save so SwiftUI can observe dirty state and titles.
+    public private(set) var revision: Int = 0
+    public private(set) var isDirty: Bool = false
+    public var fileModificationDate: Date?
+    public var fileSize: Int = 0
+    @ObservationIgnored public private(set) var highlighter: SyntaxHighlighter?
+    public var diagnostics: [DiagnosticMark] = []
+    public var gutterMarks: [GutterMark] = []
+    /// Last known scroll position (top line) for session restore.
+    @ObservationIgnored public var topLine: Int = 0
+    @ObservationIgnored public var lspVersion: Int = 0
+    /// True while the document has unsaved changes recovered from hot exit.
+    public var restoredFromHotExit = false
+    @ObservationIgnored var observer: UUID?
+    @ObservationIgnored public var onChange: ((EditorChange) -> Void)?
+
+    public init(id: UUID = UUID(), url: URL?, untitledName: String = "Untitled", loaded: LoadedText, settings: Settings) {
+        self.id = id
+        self.url = url
+        self.untitledName = untitledName
+        let lang = url.map { LanguageRegistry.detect(fileName: $0.lastPathComponent, firstLine: loaded.buffer.lineCount > 0 ? String(loaded.buffer.lineString(0).prefix(200)) : nil) } ?? .plainText
+        self.language = lang
+        self.encoding = loaded.encoding
+        self.lineEnding = loaded.lineEnding
+        self.isMapped = loaded.isMapped
+        self.looksBinary = loaded.looksBinary
+        self.fileSize = loaded.fileSize
+        let largeThreshold = Int(settings.largeFileThresholdMB * 1_048_576)
+        let large = loaded.fileSize >= largeThreshold || loaded.isMapped
+        self.isLargeFile = large
+        let editor = Editor(buffer: loaded.buffer, language: lang, config: Document.editorConfig(settings.resolved(forLanguage: lang.id)))
+        editor.isLargeFile = large
+        self.editor = editor
+        if url != nil, settings.detectIndentation, !large, let guess = IndentationDetector.detect(loaded.buffer) {
+            var c = editor.config
+            c.insertSpaces = guess.insertSpaces
+            if guess.insertSpaces { c.tabSize = guess.tabSize }
+            editor.config = c
+        }
+        if let url { fileModificationDate = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
+        setupHighlighter(settings: settings)
+        observer = editor.observeChanges { [weak self] change in self?.didChange(change) }
+    }
+
+    /// Opens a file from disk.
+    public static func open(url: URL, settings: Settings) throws -> Document {
+        let loaded = try TextBuffer.load(contentsOf: url, options: LoadOptions(mapThreshold: Int(settings.largeFileThresholdMB * 1_048_576)))
+        return Document(url: url, loaded: loaded, settings: settings)
+    }
+
+    public static func untitled(name: String, settings: Settings, text: String = "") -> Document {
+        let loaded = LoadedText(buffer: TextBuffer(text), encoding: .utf8, lineEnding: .lf, isMapped: false, fileSize: text.utf8.count, looksBinary: false)
+        return Document(url: nil, untitledName: name, loaded: loaded, settings: settings)
+    }
+
+    public static func editorConfig(_ s: Settings) -> EditorConfig {
+        var c = EditorConfig()
+        c.tabSize = max(1, s.tabSize)
+        c.insertSpaces = s.insertSpaces
+        c.autoCloseBrackets = s.autoCloseBrackets
+        c.autoIndent = s.autoIndent
+        c.trimTrailingWhitespaceOnSave = s.trimTrailingWhitespaceOnSave
+        c.ensureNewlineAtEOF = s.ensureNewlineAtEOF
+        return c
+    }
+
+    func setupHighlighter(settings: Settings) {
+        highlighter = nil
+        let maxBytes = Int(settings.syntaxMaxFileMB * 1_048_576)
+        guard !isLargeFile, editor.buffer.length <= maxBytes, let g = language.grammar else { return }
+        highlighter = SyntaxHighlighter(grammarName: g, buffer: editor.buffer)
+    }
+
+    public var displayName: String { url?.lastPathComponent ?? untitledName }
+
+    public var path: String? { url?.path }
+
+    private func didChange(_ change: EditorChange) {
+        if let h = highlighter {
+            if change.changes.count == 1, change.changes[0].oldText.isEmpty && change.changes[0].newText.isEmpty && change.changes[0].range.lowerBound == 0 {
+                h.reset(buffer: change.newBuffer)
+            } else {
+                h.apply(edits: change.changes.map {
+                    SyntaxEdit(startByte: $0.range.lowerBound, oldEndByte: $0.range.upperBound, newEndByte: $0.range.lowerBound + $0.newLength,
+                               start: $0.start, oldEnd: $0.oldEnd, newEnd: $0.newEnd)
+                }, newBuffer: change.newBuffer)
+            }
+        }
+        lspVersion += 1
+        revision += 1
+        isDirty = editor.isDirty
+        // Shift decorations so they stay attached to text until fresh results arrive.
+        if !diagnostics.isEmpty {
+            let edits = change.changes.map { TextEdit(range: $0.range, text: $0.newText) }
+            diagnostics = diagnostics.map { d in
+                var m = d
+                let lo = Editor.map(d.range.lowerBound, through: edits, stickToEnd: false)
+                let hi = max(lo, Editor.map(d.range.upperBound, through: edits, stickToEnd: false))
+                m.range = lo..<hi
+                return m
+            }
+        }
+        onChange?(change)
+    }
+
+    public func refreshDirtyState() {
+        isDirty = editor.isDirty
+        revision += 1
+    }
+
+    /// Applies settings changes (indentation, auto-close, syntax limits).
+    public func apply(settings: Settings) {
+        let resolved = settings.resolved(forLanguage: language.id)
+        var c = Document.editorConfig(resolved)
+        if !resolved.detectIndentation || url == nil {
+            editor.config = c
+        } else {
+            c.tabSize = editor.config.tabSize
+            c.insertSpaces = editor.config.insertSpaces
+            editor.config = c
+        }
+    }
+
+    public func setLanguage(_ lang: Language, settings: Settings) {
+        language = lang
+        editor.language = lang
+        setupHighlighter(settings: settings)
+        apply(settings: settings)
+        revision += 1
+    }
+
+    // MARK: Saving
+
+    public enum SaveError: Error, LocalizedError {
+        case noURL
+        case modifiedOnDisk
+        public var errorDescription: String? {
+            switch self {
+            case .noURL: "The document has no file location."
+            case .modifiedOnDisk: "The file was changed on disk by another application."
+            }
+        }
+    }
+
+    public func save(to newURL: URL? = nil) throws {
+        guard let target = newURL ?? url else { throw SaveError.noURL }
+        editor.prepareForSave()
+        try editor.buffer.write(to: target, encoding: encoding, lineEnding: lineEnding, rawLineEndings: isMapped)
+        let renamed = target != url
+        url = target
+        if renamed {
+            let lang = LanguageRegistry.detect(fileName: target.lastPathComponent, firstLine: editor.buffer.lineString(0))
+            if lang.id != language.id { language = lang; editor.language = lang }
+        }
+        fileModificationDate = (try? FileManager.default.attributesOfItem(atPath: target.path))?[.modificationDate] as? Date
+        editor.markSaved()
+        restoredFromHotExit = false
+        refreshDirtyState()
+    }
+
+    /// Whether the file on disk changed since we loaded/saved it.
+    public func diskChangedExternally() -> Bool {
+        guard let url, let known = fileModificationDate else { return false }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path), let m = attrs[.modificationDate] as? Date else { return false }
+        return m.timeIntervalSince(known) > 0.001
+    }
+
+    public var existsOnDisk: Bool { url.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+
+    /// Reloads content from disk as an undoable edit (keeps undo history).
+    public func reloadFromDisk(settings: Settings) throws {
+        guard let url else { return }
+        let loaded = try TextBuffer.load(contentsOf: url, options: LoadOptions(mapThreshold: Int(settings.largeFileThresholdMB * 1_048_576)))
+        let sel = editor.selections
+        if loaded.isMapped || isMapped {
+            editor.resetBuffer(loaded.buffer)
+        } else {
+            editor.replaceAll(with: loaded.buffer.string)
+            editor.setSelections(sel.clamped(to: editor.buffer.length))
+        }
+        encoding = loaded.encoding
+        lineEnding = loaded.lineEnding
+        fileModificationDate = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        editor.markSaved()
+        refreshDirtyState()
+    }
+
+    /// Re-decodes the file with a different encoding (discarding unsaved changes).
+    public func reopen(with enc: TextEncoding, settings: Settings) throws {
+        guard let url else { encoding = enc; return }
+        let loaded = try TextBuffer.load(contentsOf: url, options: LoadOptions(mapThreshold: Int(settings.largeFileThresholdMB * 1_048_576), forcedEncoding: enc))
+        editor.resetBuffer(loaded.buffer)
+        encoding = loaded.encoding
+        lineEnding = loaded.lineEnding
+        setupHighlighter(settings: settings)
+        refreshDirtyState()
+    }
+
+    /// Restores unsaved content (hot exit).
+    public func restoreContent(_ text: String) {
+        editor.resetBuffer(TextBuffer(text))
+        editor.markDirtyUnknown()
+        restoredFromHotExit = true
+        highlighter?.reset(buffer: editor.buffer)
+        refreshDirtyState()
+    }
+
+    /// Changes how the file is written on save; marks the document dirty.
+    public func setLineEnding(_ le: LineEnding) {
+        guard le != lineEnding else { return }
+        lineEnding = le
+        editor.markDirtyUnknown()
+        refreshDirtyState()
+    }
+
+    public func setEncoding(_ enc: TextEncoding) {
+        guard enc != encoding else { return }
+        encoding = enc
+        editor.markDirtyUnknown()
+        refreshDirtyState()
+    }
+
+    public func rename(to newURL: URL) {
+        url = newURL
+        revision += 1
+    }
+}
