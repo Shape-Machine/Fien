@@ -258,8 +258,8 @@ enum Commands {
         // MARK: View
         r.add("toggle_side_bar", "Toggle Side Bar", "View") { ctx in ctx.window?.ui.sidebarVisible.toggle() }
         r.add("focus_side_bar", "Focus Side Bar", "View") { ctx in ctx.window?.ui.sidebarVisible = true; ctx.window?.ui.focusSidebarRequest += 1 }
-        r.add("toggle_terminal", "Toggle Terminal", "View") { ctx in ctx.window?.togglePanel(.terminal) }
-        r.add("new_terminal", "Terminal: New Terminal", "View") { ctx in ctx.window?.newTerminal() }
+        r.add("toggle_terminal", "Open Terminal", "Terminal") { ctx in ctx.window?.openTerminal() }
+        r.add("new_terminal", "New Terminal", "Terminal") { ctx in ctx.window?.newTerminal() }
         r.add("toggle_problems", "Toggle Problems", "View") { ctx in ctx.window?.togglePanel(.problems) }
         r.add("toggle_search_panel", "Toggle Find in Files Panel", "View") { ctx in ctx.window?.togglePanel(.search) }
         r.add("hide_panel", "Hide Panel", "View") { ctx in ctx.window?.ui.panel = nil; ctx.window?.focusEditor() }

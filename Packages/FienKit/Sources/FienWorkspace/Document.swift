@@ -12,7 +12,7 @@ import FienSyntax
 @Observable
 public final class Document: Identifiable {
     /// What a tab shows: a text file, or a built-in page such as Settings.
-    public enum Kind: Sendable { case text, settings }
+    public enum Kind: Sendable { case text, settings, terminal }
 
     public let id: UUID
     public internal(set) var kind: Kind = .text

@@ -36,9 +36,6 @@ struct PanelContainer: View {
                     }.buttonStyle(.plain)
                 }
                 Spacer()
-                if kind == .terminal {
-                    Button { controller.newTerminal() } label: { Image(systemName: "plus") }.buttonStyle(.plain).help("New Terminal")
-                }
                 Button { controller.togglePanel(kind, show: false) } label: { Image(systemName: "xmark") }.buttonStyle(.plain).help("Close Panel")
             }
             .foregroundStyle(colors.secondary)
@@ -46,7 +43,6 @@ struct PanelContainer: View {
             .frame(height: 26)
             Group {
                 switch kind {
-                case .terminal: TerminalPanel(controller: controller, colors: colors)
                 case .search: ProjectSearchView(model: controller.projectSearch)
                 case .problems: ProblemsPanel(controller: controller)
                 case .output: OutputPanel(lines: controller.workspace.lsp.logLines)
@@ -56,44 +52,6 @@ struct PanelContainer: View {
         }
         .frame(height: controller.ui.panelHeight)
         .background(colors.tabBar)
-    }
-}
-
-struct TerminalPanel: View {
-    let controller: WorkspaceWindowController
-    let colors: ThemeColors
-
-    var body: some View {
-        let _ = controller.ui.terminalRevision
-        HStack(spacing: 0) {
-            if controller.activeTerminal < controller.terminals.count {
-                TerminalHost(session: controller.terminals[controller.activeTerminal])
-                    .id(controller.terminals[controller.activeTerminal].id)
-            } else {
-                Button("New Terminal") { controller.newTerminal() }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            if controller.terminals.count > 1 {
-                Divider()
-                List(Array(controller.terminals.enumerated()), id: \.element.id) { i, t in
-                    HStack {
-                        Image(systemName: "terminal")
-                        Text(t.title).lineLimit(1)
-                        Spacer()
-                        Button { controller.closeTerminal(t) } label: { Image(systemName: "trash") }.buttonStyle(.plain)
-                    }
-                    .font(.system(size: 11))
-                    .contentShape(Rectangle())
-                    .listRowBackground(i == controller.activeTerminal ? colors.selection.opacity(0.5) : Color.clear)
-                    .onTapGesture {
-                        controller.activeTerminal = i
-                        controller.ui.terminalRevision += 1
-                        controller.focusTerminal()
-                    }
-                }
-                .frame(width: 170)
-                .listStyle(.plain)
-            }
-        }
     }
 }
 

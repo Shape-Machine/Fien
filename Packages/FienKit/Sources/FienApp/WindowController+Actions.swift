@@ -240,47 +240,59 @@ extension WorkspaceWindowController {
         let target = show ?? !visible
         if target {
             ui.panel = kind
-            if kind == .terminal {
-                if terminals.isEmpty { newTerminal() } else { focusTerminal() }
-            }
         } else {
             ui.panel = nil
             focusEditor()
         }
     }
 
-    func newTerminal() {
-        let s = workspace.settings
-        let t = TerminalSession(shell: s.terminalShell, workingDirectory: workspace.rootURL ?? workspace.activeDocument?.url?.deletingLastPathComponent(),
-                                fontSize: CGFloat(s.terminalFontSize))
-        applyTerminalTheme(t)
-        t.onTitleChange = { [weak self] _ in self?.ui.terminalRevision += 1 }
-        t.onExit = { [weak self, weak t] _ in
-            guard let self, let t else { return }
-            self.closeTerminal(t)
+    // MARK: Terminal (terminals are editor tabs)
+
+    /// ⌃` — go to a terminal tab (creating one if there is none); from a terminal tab, go back to the last file.
+    func openTerminal() {
+        if let d = workspace.activeDocument, d.kind == .terminal {
+            let all = workspace.groups.enumerated().flatMap { gi, g in g.tabs.map { (gi, $0) } }
+            let back = all.first { $0.1.id == lastTextTab } ?? all.last { $0.0 == workspace.activeGroupIndex && $0.1.kind == .text }
+                ?? all.last { $0.1.kind == .text }
+            if let (gi, doc) = back {
+                workspace.activeGroupIndex = gi
+                workspace.groups[gi].select(doc)
+                activeEditorChanged()
+                focusEditor()
+            }
+            return
         }
-        terminals.append(t)
-        activeTerminal = terminals.count - 1
-        ui.panel = .terminal
+        if let d = workspace.activeDocument, d.kind == .text { lastTextTab = d.id }
+        let order = [workspace.activeGroup] + workspace.groups.filter { $0.id != workspace.activeGroup.id }
+        for g in order {
+            if let d = g.tabs.last(where: { $0.kind == .terminal && terminalSessions[$0.id] != nil }),
+               let gi = workspace.groups.firstIndex(where: { $0.id == g.id }) {
+                workspace.activeGroupIndex = gi
+                g.select(d)
+                activeEditorChanged()
+                return
+            }
+        }
+        newTerminal()
+    }
+
+    func newTerminal(in directory: URL? = nil) {
+        if let d = workspace.activeDocument, d.kind == .text { lastTextTab = d.id }
+        let s = workspace.settings
+        let cwd = directory ?? workspace.activeDocument?.url.flatMap { workspace.folder(containing: $0)?.url } ?? workspace.rootURL
+            ?? workspace.activeDocument?.url?.deletingLastPathComponent()
+        let t = TerminalSession(shell: s.terminalShell, workingDirectory: cwd, fontSize: CGFloat(s.terminalFontSize))
+        applyTerminalTheme(t)
+        let doc = workspace.openTerminalTab()
+        terminalSessions[doc.id] = t
+        t.onTitleChange = { [weak self] _ in self?.ui.terminalRevision += 1 }
+        t.onExit = { [weak self] _ in
+            guard let self, let g = self.workspace.groups.first(where: { $0.tabs.contains { $0.id == doc.id } }) else { return }
+            self.closeTab(doc, in: g)
+        }
         ui.terminalRevision += 1
         t.start()
-        focusTerminal()
-    }
-
-    func closeTerminal(_ t: TerminalSession) {
-        t.terminate()
-        terminals.removeAll { $0 === t }
-        activeTerminal = max(0, min(activeTerminal, terminals.count - 1))
-        ui.terminalRevision += 1
-        if terminals.isEmpty && ui.panel == .terminal { ui.panel = nil; focusEditor() }
-    }
-
-    func focusTerminal() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.activeTerminal < self.terminals.count else { return }
-            let v = self.terminals[self.activeTerminal].view
-            if v.window != nil { self.window?.makeFirstResponder(v) }
-        }
+        activeEditorChanged()
     }
 
     func applyTerminalTheme(_ t: TerminalSession) {

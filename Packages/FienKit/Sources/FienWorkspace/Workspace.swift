@@ -316,6 +316,20 @@ public final class Workspace: Identifiable {
         return doc
     }
 
+    /// Opens a new terminal tab ("Terminal", "Terminal 2", …) next to the selected tab of the active group.
+    /// The shell itself is owned by the window controller; this is only the tab.
+    public func openTerminalTab() -> Document {
+        let used = Set(groups.flatMap(\.tabs).filter { $0.kind == .terminal }.map(\.untitledName))
+        var n = 1
+        while used.contains(n == 1 ? "Terminal" : "Terminal \(n)") { n += 1 }
+        let doc = Document.untitled(name: n == 1 ? "Terminal" : "Terminal \(n)", settings: settings, text: "")
+        doc.kind = .terminal
+        let g = activeGroup
+        if let sel = g.selected, let i = g.tabs.firstIndex(where: { $0.id == sel.id }) { g.tabs.insert(doc, at: i + 1) } else { g.tabs.append(doc) }
+        g.select(doc)
+        return doc
+    }
+
     /// Adds an already constructed document (session restore).
     public func adopt(_ doc: Document, inGroup index: Int, select: Bool) {
         while groups.count <= index { groups.append(EditorGroup()) }

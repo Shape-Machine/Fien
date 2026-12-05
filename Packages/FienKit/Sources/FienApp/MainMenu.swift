@@ -31,7 +31,6 @@ final class MenuDispatcher: NSObject, NSMenuItemValidation {
         let app = AppController.shared
         let w = app.activeWindow
         if id == "toggle_side_bar" { item.state = (w?.ui.sidebarVisible ?? false) ? .on : .off }
-        if id == "toggle_terminal" { item.state = w?.ui.panel == .terminal ? .on : .off }
         if id == "toggle_word_wrap" { item.state = (w?.activeEditorView?.style.wordWrap ?? false) ? .on : .off }
         return app.commands.isEnabled(id, window: w)
     }

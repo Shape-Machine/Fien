@@ -274,6 +274,15 @@ struct GroupView: View {
             if let doc = group.selected, doc.kind == .settings {
                 controller.app.preferences.view
                     .background(colors.background)
+            } else if let doc = group.selected, doc.kind == .terminal {
+                if let t = controller.terminalSessions[doc.id] {
+                    TerminalHost(session: t)
+                        .id(doc.id)
+                        .padding(.leading, 6)
+                        .background(colors.background)
+                } else {
+                    colors.background
+                }
             } else if let doc = group.selected {
                 HStack(spacing: 0) {
                     EditorHost(controller: controller, group: group, doc: doc,
@@ -294,7 +303,7 @@ struct GroupView: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if isActive && controller.findBar.isVisible && group.selected?.kind != .settings {
+            if isActive && controller.findBar.isVisible && group.selected?.kind == .text {
                 FindBarView(model: controller.findBar)
                     .frame(maxWidth: 560)
                     .padding(.top, 8)

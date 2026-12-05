@@ -11,11 +11,10 @@ import FienTheme
 import FienWorkspace
 
 enum PanelKind: String, CaseIterable, Identifiable {
-    case terminal, search, problems, output
+    case search, problems, output
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .terminal: "Terminal"
         case .search: "Find in Files"
         case .problems: "Problems"
         case .output: "Output"
@@ -66,8 +65,11 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
     var completionTask: Task<Void, Never>?
     var signatureTask: Task<Void, Never>?
     var hoverTask: Task<Void, Never>?
-    var terminals: [TerminalSession] = []
-    var activeTerminal = 0
+    /// Shell sessions keyed by the id of the terminal tab that shows them.
+    var terminalSessions: [UUID: TerminalSession] = [:]
+    var terminals: [TerminalSession] { Array(terminalSessions.values) }
+    /// The last text tab that was active, so ⌃` can hop back from a terminal.
+    var lastTextTab: UUID?
     private var waiters: [(docs: Set<UUID>, done: () -> Void)] = []
     var jumpBack: [(UUID, URL?, Int)] = []
     var jumpForward: [(UUID, URL?, Int)] = []
@@ -235,6 +237,12 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
             editorViews[k] = nil
             _ = parts
         }
+        let liveDocs = Set(workspace.groups.flatMap { $0.tabs.map(\.id) })
+        for (id, t) in terminalSessions where !liveDocs.contains(id) {
+            t.onExit = nil
+            t.terminate()
+            terminalSessions[id] = nil
+        }
     }
 
     func completion(for v: EditorView) -> CompletionController {
@@ -256,12 +264,20 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
 
     func focusEditor() {
         DispatchQueue.main.async { [weak self] in
-            guard let self, let v = self.activeEditorView, v.window != nil else { return }
+            guard let self else { return }
+            if let d = self.workspace.activeDocument, d.kind == .terminal {
+                if let t = self.terminalSessions[d.id], t.view.window != nil { self.window?.makeFirstResponder(t.view) }
+                return
+            }
+            guard let v = self.activeEditorView, v.window != nil else { return }
             self.window?.makeFirstResponder(v)
         }
     }
 
     func activeEditorChanged() {
+        if let d = workspace.activeDocument {
+            if d.kind == .text { lastTextTab = d.id } else if d.kind == .terminal { focusEditor() }
+        }
         updateTitle()
         ui.selectionRevision += 1
         if findBar.isVisible { findBar.editor = activeEditorView?.editor }
@@ -398,7 +414,7 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
         if consumed { return true }
         if let e = activeEditorView?.editor, e.selections.count > 1 { e.singleSelection(); return true }
         if findBar.isVisible { hideFind(); return true }
-        if ui.panel != nil && ui.panel != .terminal { ui.panel = nil; return true }
+        if ui.panel != nil { ui.panel = nil; return true }
         return false
     }
 

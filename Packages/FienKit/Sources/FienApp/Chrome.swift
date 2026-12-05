@@ -40,10 +40,32 @@ struct SidebarView: View {
                 .scrollContentBackground(.hidden)
                 .focused($listFocused)
                 .onChange(of: selection) { _, url in
-                    guard let url, let (node, tree) = find(url) else { return }
+                    // A click opens files and toggles folders. Keyboard moves (↑/↓) only select.
+                    guard Self.isMouseEvent(NSApp.currentEvent), let url, let (node, tree) = find(url) else { return }
                     if node.isDirectory { tree.toggle(node) } else { controller.openFile(url) }
                 }
+                .onKeyPress(.rightArrow) {
+                    // → expands a folder; on an expanded folder it moves to the first child.
+                    guard let s = selection, let (n, tree) = find(s), n.isDirectory else { return .ignored }
+                    if !n.isExpanded { tree.expand(n) }
+                    else if let first = n.children?.first { selection = first.url }
+                    return .handled
+                }
+                .onKeyPress(.leftArrow) {
+                    // ← collapses a folder; otherwise it moves to the parent folder.
+                    guard let s = selection, let (n, tree) = find(s) else { return .ignored }
+                    if n.isDirectory && n.isExpanded { tree.toggle(n) }
+                    else if let parent = n.parent, parent !== tree.root { selection = parent.url }
+                    return .handled
+                }
                 .onKeyPress(.return) {
+                    // Return opens the file or toggles the folder.
+                    guard let s = selection, let (n, tree) = find(s) else { return .ignored }
+                    if n.isDirectory { tree.toggle(n) } else { controller.openFile(n.url) }
+                    return .handled
+                }
+                .onKeyPress(keys: [KeyEquivalent(Character(UnicodeScalar(NSF2FunctionKey)!))]) { _ in
+                    // F2 renames.
                     guard let s = selection, let (n, _) = find(s) else { return .ignored }
                     renaming = n.url
                     renameText = n.name
@@ -100,6 +122,11 @@ struct SidebarView: View {
         return handled
     }
 
+    static func isMouseEvent(_ e: NSEvent?) -> Bool {
+        guard let t = e?.type else { return false }
+        return t == .leftMouseDown || t == .leftMouseUp
+    }
+
     private func find(_ url: URL) -> (FileNode, FileTree)? {
         for f in controller.workspace.folders {
             if let n = f.tree.visibleRows().first(where: { $0.node.url == url })?.node { return (n, f.tree) }
@@ -149,9 +176,7 @@ struct SidebarView: View {
             controller.showProjectSearch()
         }
         Button("Open in Terminal") {
-            controller.newTerminal()
-            let path = (node.isDirectory ? node.url : node.url.deletingLastPathComponent()).path
-            controller.terminals.last?.send("cd \(shellQuote(path))\n")
+            controller.newTerminal(in: node.isDirectory ? node.url : node.url.deletingLastPathComponent())
         }
     }
 

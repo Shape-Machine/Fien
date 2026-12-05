@@ -185,8 +185,8 @@ private struct HorizontalTabItem: View {
     var body: some View {
         let _ = doc.revision
         HStack(spacing: 4) {
-            if doc.kind == .settings {
-                Image(systemName: "gearshape").font(.system(size: 11)).foregroundStyle(colors.secondary)
+            if doc.kind != .text {
+                Image(systemName: doc.kind == .settings ? "gearshape" : "terminal").font(.system(size: 11)).foregroundStyle(colors.secondary)
             }
             Text(doc.displayName)
                 .font(.system(size: 12, weight: isSelected ? .medium : .regular))
@@ -234,7 +234,7 @@ enum TabColumn {
         var widest: CGFloat = 0
         for d in tabs {
             var w = (d.displayName as NSString).size(withAttributes: [.font: titleFont]).width
-            if d.kind == .settings { w += 18 }
+            if d.kind != .text { w += 18 }
             if (names[d.displayName]?.count ?? 0) > 1, let parent = d.url?.deletingLastPathComponent().lastPathComponent {
                 w = max(w, (parent as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10)]).width)
             }
@@ -318,8 +318,8 @@ private struct VerticalTabItem: View {
     var body: some View {
         let _ = doc.revision
         HStack(spacing: 6) {
-            if doc.kind == .settings {
-                Image(systemName: "gearshape").font(.system(size: 11)).foregroundStyle(colors.secondary)
+            if doc.kind != .text {
+                Image(systemName: doc.kind == .settings ? "gearshape" : "terminal").font(.system(size: 11)).foregroundStyle(colors.secondary)
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(doc.displayName)

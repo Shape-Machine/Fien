@@ -82,7 +82,13 @@ public final class AppController: NSObject, NSApplicationDelegate {
             for id in ids {
                 try? await Task.sleep(for: .seconds(1))
                 guard let w = windows.first else { return }
-                if id == "debug_dump" { for t in w.terminals { FileHandle.standardError.write("DUMP term=\(t.bufferText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))\n".data(using: .utf8)!) }; FileHandle.standardError.write("DUMP occlusionVisible=\(w.window?.occlusionState.contains(.visible) ?? false) key=\(w.window?.isKeyWindow ?? false) active=\(NSApp.isActive)\n".data(using: .utf8)!); debugDump(w.window?.contentView, depth: 0); continue }
+                if id.hasPrefix("palette_query:") {
+                    w.palette.query = String(id.dropFirst("palette_query:".count))
+                    let titles = w.palette.results.map(\.item.title)
+                    FileHandle.standardError.write("DUMP palette(\(w.palette.query))=\(titles.prefix(10))\n".data(using: .utf8)!)
+                    continue
+                }
+                if id == "debug_dump" { FileHandle.standardError.write("DUMP tabs=\(w.workspace.groups.map { $0.tabs.map { "\($0.displayName)[\($0.kind)]" } }) active=\(w.workspace.activeDocument?.displayName ?? "-") sessions=\(w.terminalSessions.count)\n".data(using: .utf8)!); for t in w.terminals { FileHandle.standardError.write("DUMP term=\(t.bufferText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))\n".data(using: .utf8)!) }; FileHandle.standardError.write("DUMP occlusionVisible=\(w.window?.occlusionState.contains(.visible) ?? false) key=\(w.window?.isKeyWindow ?? false) active=\(NSApp.isActive)\n".data(using: .utf8)!); debugDump(w.window?.contentView, depth: 0); continue }
                 _ = commands.run(id, window: w)
             }
         }

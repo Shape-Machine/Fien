@@ -28,7 +28,7 @@ Fien/
 | **FienLSP** | Language servers | JSON-RPC over stdio, one actor per server, incremental document sync, all v1 capabilities. **ServerManager** discovers servers on PATH and Homebrew; **Registry** (bundled JSON manifest) downloads and verifies releases into `~/Library/Application Support/Fien/servers`. |
 | **FienSearch** | Find and project search | In-file: a fast literal path (SIMD memchr-style) plus regex. Project: a parallel directory walker with a `.gitignore` matcher and streaming results via `AsyncStream`. All Swift; may vendor PCRE2 if Swift Regex/ICU is too slow (benchmark in M4). |
 | **FienGit** | Gutter + status | Shells out to `git` (status, `show HEAD:path`), diffs in-process (Myers/histogram), refreshes on FSEvents. No libgit2. |
-| **FienTerminal** | Terminal panel | SwiftTerm, a PTY at the project root, the user's login shell. |
+| **FienTerminal** | Terminal tabs | SwiftTerm, a PTY at the project root, the user's login shell. |
 | **FienMarkdown** | Preview | swift-markdown → HTML → `WKWebView`, scroll-synced, live on edit. |
 | **FienTheme** | Themes | Internal theme model; importers for `.tmTheme` (plist) and VS Code JSON; scope → Tree-sitter capture mapping. |
 | **FienSettings** | Config | JSON settings and keymap files with defaults → user → project layering, file watching, and a typed Swift API the SwiftUI settings window binds to. |
@@ -82,7 +82,8 @@ Recorded after implementing M0–M8. Where this list and §1 disagree, this list
 - **Tabs and sidebar placement.** Tabs default to a vertical list on the left. `tab_placement` can be `left`, `right`, `top` or `bottom`, and `sidebar_position` can be `left` or `right`; both are under Settings › Appearance › Layout. Whatever sits at the window's top-left holds the traffic lights. When nothing does (tabs at the bottom or right, with no left sidebar showing), a 28pt title strip appears. Horizontal tabs size to their titles. The sidebar no longer lists open files.
 - **Settings is a tab.** ⌘, opens Settings as a tab in the active window (or switches to it if open); ⌘W closes it like any tab. `Document.kind` marks such non-text tabs: they have no editor view, are skipped by text commands and are not saved in the session. ⌘W in any non-editor window closes that window instead of a tab behind it.
 - **Vertical tab width** fits the longest tab title, between 112 and 240pt. Dragging the divider fixes a width; double-clicking the divider returns to automatic.
-- **Debug aid.** Debug builds only: `FIEN_DEBUG_COMMANDS="cmd1;cmd2"` runs palette commands one per second after launch. The pseudo-command `debug_dump` logs view frames, occlusion state and terminal text to stderr.
+- **Terminals are editor tabs.** There is no terminal panel. "Terminal: Open Terminal" (⌃`) goes to an existing terminal tab or opens one; from a terminal tab it returns to the last file. "Terminal: New Terminal" always opens another ("Terminal 2", …). Closing the tab ends the shell; when the shell exits, its tab closes. Terminal tabs are not restored with the session. The bottom panel now holds only Find in Files, Problems and Output.
+- **Debug aid.** Debug builds only: `FIEN_DEBUG_COMMANDS="cmd1;cmd2"` runs palette commands one per second after launch. The pseudo-command `debug_dump` logs open tabs, view frames, occlusion state and terminal text to stderr.
 - **Known limitations in v1:**
   - Very long rows are truncated for display at 24 KB.
   - Soft wrap is off for files over 2M lines.
