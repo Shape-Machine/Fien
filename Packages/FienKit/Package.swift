@@ -88,7 +88,9 @@ let package = Package(
         .target(name: "FienIPC", swiftSettings: strict),
         .executableTarget(name: "FienCLI", dependencies: ["FienIPC"], swiftSettings: strict),
         // Settings / keybindings / language server manager windows.
-        .target(name: "FienPrefsUI", dependencies: ["FienSettings", "FienLSP", "FienTheme"], swiftSettings: strict),
+        // Theme catalog (Open VSX) and installer.
+        .target(name: "FienThemeStore", dependencies: ["FienTheme"], swiftSettings: strict),
+        .target(name: "FienPrefsUI", dependencies: ["FienSettings", "FienLSP", "FienTheme", "FienThemeStore"], swiftSettings: strict),
         // Completion, hover and signature help popups for the editor view.
         .target(
             name: "FienIntelUI",
@@ -107,7 +109,7 @@ let package = Package(
             dependencies: [
                 "FienBuffer", "FienEditor", "FienEditorView", "FienSyntax", "FienLSP", "FienSearch", "FienGit",
                 "FienSettings", "FienTheme", "FienMarkdown", "FienTerminal", "FienWorkspace", "FienIPC",
-                "FienPrefsUI", "FienIntelUI", "FienSearchUI",
+                "FienPrefsUI", "FienIntelUI", "FienSearchUI", "FienThemeStore",
             ],
             swiftSettings: strict
         ),
@@ -119,6 +121,7 @@ let package = Package(
         .testTarget(name: "FienGitTests", dependencies: ["FienGit"]),
         .testTarget(name: "FienLSPTests", dependencies: ["FienLSP"]),
         .testTarget(name: "FienThemeTests", dependencies: ["FienTheme"]),
+        .testTarget(name: "FienThemeStoreTests", dependencies: ["FienThemeStore", "FienTheme"]),
         .testTarget(name: "FienSettingsTests", dependencies: ["FienSettings"]),
         .testTarget(name: "FienMarkdownTests", dependencies: ["FienMarkdown"]),
         .testTarget(name: "FienWorkspaceTests", dependencies: ["FienWorkspace"]),

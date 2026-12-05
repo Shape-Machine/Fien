@@ -148,6 +148,7 @@ extension WorkspaceWindowController {
             default: break
             }
         }
+        if doc.kind == .settings { app.preferences.cancelThemePreview() }
         if let u = doc.url, !elsewhere { app.closedTabs.append(u) }
         releaseEditorView(group: group, doc: doc)
         workspace.close(doc, in: group, force: true)

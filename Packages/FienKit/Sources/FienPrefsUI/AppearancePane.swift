@@ -7,18 +7,16 @@ import FienTheme
 struct AppearancePane: View {
     let model: PreferencesModel
 
-    @State private var importError: String?
-    @State private var importedName: String?
-
     var body: some View {
         let store = model.settings
         let s = store.settings
         _ = model.themesRevision   // re-evaluate after imports
+        _ = model.themeStore.revision
         let names = model.themes.availableThemeNames
         let loadErrors = model.themes.loadErrors
         return VStack(spacing: 0) {
             PaneHeader(title: "Appearance", subtitle: "Fien follows the system light/dark appearance.") {
-                Button("Import Theme…", systemImage: "square.and.arrow.down") { importTheme() }
+                Button("Browse Themes", systemImage: "swatchpalette") { model.selectedTab = .themes }
                     .buttonStyle(.glass)
             }
             Form {
@@ -39,11 +37,8 @@ struct AppearancePane: View {
                 Section("Themes") {
                     themePicker("Light appearance", value: s.themeLight, names: names, keyPath: \.themeLight)
                     themePicker("Dark appearance", value: s.themeDark, names: names, keyPath: \.themeDark)
-                    if let importedName {
-                        Label("Imported “\(importedName)”.", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                            .font(.callout)
-                    }
+                    Button("Browse and install more themes…") { model.selectedTab = .themes }
+                        .buttonStyle(.link)
                 }
                 Section("Preview") {
                     HStack(spacing: 16) {
@@ -59,19 +54,8 @@ struct AppearancePane: View {
                         }
                     }
                 }
-                Section {
-                    Text("Imported themes are copied to \(model.themes.userThemesDirectory.path). Supported formats: TextMate (.tmTheme), VS Code (.json / .jsonc).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
             }
             .formStyle(.grouped)
-        }
-        .alert("Could Not Import Theme", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
-            Button("OK", role: .cancel) { importError = nil }
-        } message: {
-            Text(importError ?? "")
         }
     }
 
@@ -94,35 +78,6 @@ struct AppearancePane: View {
                 Text("\(value) (missing)").tag(value)
             }
         }
-    }
-
-    private func importTheme() {
-        let panel = NSOpenPanel()
-        panel.title = "Import Theme"
-        panel.prompt = "Import"
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
-        var types: [UTType] = [.json, .propertyList]
-        for ext in ["tmTheme", "jsonc"] {
-            if let t = UTType(filenameExtension: ext) { types.append(t) }
-        }
-        panel.allowedContentTypes = types
-        guard panel.runModal() == .OK else { return }
-        var imported: [String] = []
-        var errors: [String] = []
-        for url in panel.urls {
-            do {
-                imported.append(try model.themes.importTheme(from: url))
-            } catch {
-                errors.append("\(url.lastPathComponent): \(Self.describe(error))")
-            }
-        }
-        if !imported.isEmpty {
-            importedName = imported.joined(separator: "”, “")
-            model.themesRevision += 1
-            model.onThemesChanged()
-        }
-        if !errors.isEmpty { importError = errors.joined(separator: "\n") }
     }
 
     static func describe(_ error: any Error) -> String {

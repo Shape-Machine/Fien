@@ -421,6 +421,9 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
     // MARK: Theme & settings
 
     func themeChanged() {
+        // Window chrome (sidebar text, palette, menus) follows the theme, not the system:
+        // a light theme in Dark mode would otherwise get white sidebar text on a light background.
+        window?.appearance = NSAppearance(named: app.theme.isDark ? .darkAqua : .aqua)
         for v in editorViews.values { v.theme = app.theme }
         for t in terminals { applyTerminalTheme(t) }
     }

@@ -15,6 +15,8 @@ struct PaletteItem: Identifiable {
     var subtitle: String = ""
     var detail: String = ""
     var action: @MainActor () -> Void
+    /// Called when the item becomes the selected row (used for live theme previews).
+    var onHighlight: (@MainActor () -> Void)?
     init(title: String, subtitle: String = "", detail: String = "", action: @escaping @MainActor () -> Void) {
         self.title = title
         self.subtitle = subtitle
@@ -34,7 +36,7 @@ enum PaletteMode {
         case .symbols: "Go to symbol in file"
         case .workspaceSymbols: "Go to symbol in project"
         case .line: "Line number (line:column)"
-        case .themes: "Select theme"
+        case .themes: "Select or search for a theme (↑↓ to preview)"
         case .languages: "Set syntax"
         case .encodings: "Reopen with encoding"
         case .lineEndings: "Line endings"
@@ -64,8 +66,13 @@ struct RankedItem: Identifiable {
 final class PaletteModel {
     var query: String = "" { didSet { refilter() } }
     private(set) var results: [RankedItem] = []
-    var selected = 0
+    var selected = 0 { didSet { if selected != oldValue { highlightCurrent() } } }
     private(set) var mode: PaletteMode = .commands
+    /// Run when the palette closes without choosing an item (restores a previewed theme).
+    var onDismiss: (@MainActor () -> Void)?
+    private var catalogItems: [PaletteItem] = []
+    private var catalogTask: Task<Void, Never>?
+    private var catalogQuery = ""
     private var base: [PaletteItem] = []
     private var symbolItems: [PaletteItem] = []
     private var symbolDoc: UUID?
@@ -76,6 +83,11 @@ final class PaletteModel {
     func open(_ m: PaletteMode, controller c: WorkspaceWindowController) {
         controller = c
         mode = m
+        onDismiss = nil
+        catalogItems = []
+        catalogQuery = ""
+        catalogTask?.cancel()
+        if case .themes = m { onDismiss = { [weak c] in c?.app.setPreviewTheme(nil) } }
         base = buildItems(m)
         symbolItems = []
         symbolDoc = nil
@@ -86,6 +98,58 @@ final class PaletteModel {
     }
 
     var placeholder: String { mode.placeholder }
+
+    static func applyTheme(_ name: String, app: AppController) {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        if dark { app.settings.update(\.themeDark, name) } else { app.settings.update(\.themeLight, name) }
+        app.setPreviewTheme(nil)
+    }
+
+    /// Open VSX results for the typed query, one row per theme variant.
+    private func searchCatalog(_ q: String) {
+        guard let c = controller, q != catalogQuery else { return }
+        catalogQuery = q
+        catalogTask?.cancel()
+        catalogItems = []
+        guard q.count >= 2 else { return }
+        let app = c.app
+        catalogTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            let entries = await app.themeStore.quickSearch(q)
+            guard !Task.isCancelled, let self, case .themes = self.mode else { return }
+            let installed = Set(app.themes.availableThemeNames)
+            var items: [PaletteItem] = []
+            for e in entries where !app.themeStore.isInstalled(e.id) {
+                for v in e.variants where !installed.contains(v.label) {
+                    var item = PaletteItem(title: v.label, subtitle: "\(e.displayName) · Open VSX", detail: ThemeStoreFormat.count(e.downloads)) {
+                        Task {
+                            guard (try? await app.themeStore.install(e)) != nil else { return }
+                            let name = app.themes.theme(named: v.label) != nil ? v.label : (app.themeStore.installed.first { $0.id == e.id }?.variants.first?.label ?? v.label)
+                            Self.applyTheme(name, app: app)
+                        }
+                    }
+                    item.onHighlight = { [weak self] in
+                        Task { [weak self] in
+                            guard let themes = await app.themeStore.loadPreview(e) else { return }
+                            // Only if this row is still the selected one.
+                            guard let self, self.selected < self.results.count, self.results[self.selected].item.title == v.label,
+                                  let t = themes.first(where: { $0.name == v.label }) ?? themes.first else { return }
+                            app.setPreviewTheme(t)
+                        }
+                    }
+                    items.append(item)
+                }
+            }
+            self.catalogItems = items
+            self.refilter()
+        }
+    }
+
+    private func highlightCurrent() {
+        guard selected < results.count else { return }
+        results[selected].item.onHighlight?()
+    }
 
     // MARK: Building
 
@@ -121,10 +185,15 @@ final class PaletteModel {
             return out
         case .themes:
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            return app.themes.availableThemeNames.map { name in
-                PaletteItem(title: name, subtitle: name == app.theme.name ? "current" : "") {
-                    if dark { app.settings.update(\.themeDark, name) } else { app.settings.update(\.themeLight, name) }
+            let current = dark ? app.settings.settings.themeDark : app.settings.settings.themeLight
+            let names = app.themes.availableThemeNames
+            // The current theme first, so opening the palette previews nothing new.
+            return ([current] + names.filter { $0 != current }).filter(names.contains).map { name in
+                var item = PaletteItem(title: name, subtitle: name == current ? "current" : "installed") {
+                    Self.applyTheme(name, app: app)
                 }
+                item.onHighlight = { if let t = app.themes.theme(named: name) { app.setPreviewTheme(t) } }
+                return item
             }
         case .languages:
             return ([Language.plainText] + LanguageRegistry.all).map { lang in
@@ -245,6 +314,14 @@ final class PaletteModel {
             }
         case .commands where !(isMode(.commands)):
             rank(buildItems(.commands), q)
+        case .themes:
+            rank(base, q)
+            if !catalogItems.isEmpty {
+                let sel = selected
+                results += catalogItems.map { RankedItem(item: $0, matched: []) }
+                selected = sel
+            }
+            searchCatalog(q)
         case .files:
             // Support "name:line" suffix for files.
             var fq = q
@@ -283,8 +360,10 @@ final class PaletteModel {
     private func rank(_ items: [PaletteItem], _ q: String) {
         let ranked = FuzzyMatcher.rank(query: q, candidates: items.map(\.title), limit: 300)
         results = ranked.map { RankedItem(item: items[$0.index], matched: $0.match.matchedIndices) }
+        let old = selected
         selected = min(selected, max(0, results.count - 1))
         if !q.isEmpty { selected = 0 }
+        if selected == old { highlightCurrent() }
     }
 
     private func loadSymbolsIfNeeded() {
@@ -320,6 +399,7 @@ final class PaletteModel {
     func commit() {
         guard selected < results.count else { return }
         let action = results[selected].item.action
+        onDismiss = nil
         controller?.closePalette(refocus: true)
         action()
     }
@@ -333,6 +413,8 @@ extension WorkspaceWindowController {
     }
 
     func closePalette(refocus: Bool) {
+        palette.onDismiss?()
+        palette.onDismiss = nil
         ui.palette = nil
         if refocus { focusEditor() }
     }
@@ -426,5 +508,15 @@ private struct PaletteRow: View {
             attr += piece
         }
         return Text(attr)
+    }
+}
+
+enum ThemeStoreFormat {
+    static func count(_ n: Int) -> String {
+        switch n {
+        case 1_000_000...: String(format: "↓%.1fM", Double(n) / 1_000_000)
+        case 1_000...: String(format: "↓%.0fK", Double(n) / 1_000)
+        default: "↓\(n)"
+        }
     }
 }

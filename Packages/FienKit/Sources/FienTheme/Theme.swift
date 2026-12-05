@@ -63,7 +63,7 @@ public enum ThemeError: Error, Sendable, Equatable, CustomStringConvertible {
     public var description: String {
         switch self {
         case .invalidFormat(let m): "Invalid theme: \(m)"
-        case .unsupportedFileType(let ext): "Unsupported theme file type: \(ext) (expected .json or .tmTheme)"
+        case .unsupportedFileType(let ext): "Unsupported theme file type: \(ext) (expected .vsix, .json, .tmTheme or .sublime-color-scheme)"
         }
     }
 }
@@ -145,6 +145,14 @@ public struct Theme: Sendable, Identifiable {
         accent = c[.accent]!
         self.rules = rules
         self.cache = StyleCache()
+    }
+
+    /// The same theme under another name and, optionally, a forced light/dark kind. Used for themes
+    /// installed from a package, which are known by the label the package gives them.
+    public func renamed(_ newName: String, isDark dark: Bool? = nil) -> Theme {
+        var colors: [ThemeColorKey: ThemeColor] = [:]
+        for k in ThemeColorKey.allCases { colors[k] = color(k) }
+        return Theme(name: newName, isDark: dark ?? isDark, colors: colors, rules: rules)
     }
 
     /// Returns the UI color for a slot.

@@ -35,17 +35,73 @@ extension Theme {
     ]
 
     /// Loads a VS Code color theme (`*-color-theme.json`). Tolerates comments and trailing commas.
-    public static func load(vscodeJSON data: Data, fallbackName: String) throws -> Theme {
+    ///
+    /// `include` reads another file by a path relative to this one. It is needed for themes that
+    /// extend a base theme (`"include": "./base.json"`) or keep their token colors in a separate
+    /// file (`"tokenColors": "./tokens.tmTheme"`). Without it those references are ignored.
+    public static func load(vscodeJSON data: Data, fallbackName: String,
+                            include: ((String) throws -> Data)? = nil) throws -> Theme {
+        let root = try vscodeRoot(data, include: include, depth: 0)
+        return try theme(fromVSCode: root, fallbackName: fallbackName)
+    }
+
+    static func jsonObject(_ data: Data) throws -> Any {
         guard let text = String(data: data, encoding: .utf8) else { throw ThemeError.invalidFormat("not UTF-8") }
-        let cleaned = ThemeJSONC.strip(text)
-        let object: Any
+        // Some files start with a byte-order mark.
+        let cleaned = ThemeJSONC.strip(text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text)
         do {
-            object = try JSONSerialization.jsonObject(with: Data(cleaned.utf8), options: [])
+            return try JSONSerialization.jsonObject(with: Data(cleaned.utf8), options: [])
         } catch {
             throw ThemeError.invalidFormat("JSON parse error: \((error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String ?? error.localizedDescription)")
         }
-        guard let root = object as? [String: Any] else { throw ThemeError.invalidFormat("top level is not an object") }
+    }
 
+    static func isPlistPath(_ path: String) -> Bool {
+        ["tmtheme", "plist", "xml"].contains((path as NSString).pathExtension.lowercased())
+    }
+
+    /// The `settings` array of a tmTheme. Its entries have the same shape as VS Code `tokenColors`.
+    static func tmThemeSettings(_ data: Data) throws -> [Any] {
+        let object = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+        guard let root = object as? [String: Any], let settings = root["settings"] as? [Any] else {
+            throw ThemeError.invalidFormat("missing settings array")
+        }
+        return settings
+    }
+
+    /// Reads a VS Code theme and merges everything it includes into one root object.
+    static func vscodeRoot(_ data: Data, include: ((String) throws -> Data)?, depth: Int) throws -> [String: Any] {
+        guard var root = try jsonObject(data) as? [String: Any] else { throw ThemeError.invalidFormat("top level is not an object") }
+        guard let include, depth < 8 else { return root }
+        if let path = root["tokenColors"] as? String {
+            let d = try include(path)
+            if isPlistPath(path) {
+                root["tokenColors"] = try tmThemeSettings(d)
+            } else {
+                let o = try jsonObject(d)
+                root["tokenColors"] = (o as? [Any]) ?? ((o as? [String: Any])?["tokenColors"] as? [Any]) ?? []
+            }
+        }
+        if let path = root["include"] as? String {
+            let d = try include(path)
+            let parent: [String: Any]
+            if isPlistPath(path) {
+                parent = ["tokenColors": try tmThemeSettings(d)]
+            } else {
+                let dir = (path as NSString).deletingLastPathComponent
+                parent = try vscodeRoot(d, include: { try include(ThemePath.join(dir, $0)) }, depth: depth + 1)
+            }
+            var colors = parent["colors"] as? [String: Any] ?? [:]
+            for (k, v) in root["colors"] as? [String: Any] ?? [:] { colors[k] = v }
+            root["colors"] = colors
+            root["tokenColors"] = (parent["tokenColors"] as? [Any] ?? []) + (root["tokenColors"] as? [Any] ?? [])
+            if root["type"] == nil { root["type"] = parent["type"] }
+            root["include"] = nil
+        }
+        return root
+    }
+
+    static func theme(fromVSCode root: [String: Any], fallbackName: String) throws -> Theme {
         let rawColors = root["colors"] as? [String: Any] ?? [:]
         var rules: [ThemeRule] = []
         var globalFG: ThemeColor?
@@ -169,13 +225,16 @@ extension Theme {
         return Theme(name: name, isDark: nil, colors: colors, rules: rules)
     }
 
-    /// Loads a theme file by extension (`.json` / `.jsonc` → VS Code, `.tmTheme` → TextMate).
+    /// Loads a theme file by extension: `.json` / `.jsonc` (VS Code), `.tmTheme` (TextMate) or `.sublime-color-scheme`.
     public static func load(contentsOf url: URL) throws -> Theme {
         let data = try Data(contentsOf: url)
         let base = url.deletingPathExtension().lastPathComponent
         switch url.pathExtension.lowercased() {
-        case "json", "jsonc": return try load(vscodeJSON: data, fallbackName: base)
+        case "json", "jsonc":
+            let dir = url.deletingLastPathComponent()
+            return try load(vscodeJSON: data, fallbackName: base, include: { try Data(contentsOf: dir.appendingPathComponent(ThemePath.join("", $0))) })
         case "tmtheme", "plist", "xml": return try load(tmTheme: data, fallbackName: base)
+        case "sublime-color-scheme": return try load(sublimeColorScheme: data, fallbackName: base)
         default: throw ThemeError.unsupportedFileType(url.pathExtension)
         }
     }
@@ -217,5 +276,18 @@ enum ThemeJSONC {
             }
         }
         return String(decoding: out, as: UTF8.self)
+    }
+}
+
+/// Relative path handling for files inside a theme package.
+enum ThemePath {
+    /// Joins `path` onto directory `dir`, resolving `.` and `..`. Never climbs above the root.
+    static func join(_ dir: String, _ path: String) -> String {
+        var parts = path.hasPrefix("/") ? [] : dir.split(separator: "/").map(String.init)
+        for c in path.split(separator: "/") {
+            if c == "." || c.isEmpty { continue }
+            if c == ".." { if !parts.isEmpty { parts.removeLast() } } else { parts.append(String(c)) }
+        }
+        return parts.joined(separator: "/")
     }
 }

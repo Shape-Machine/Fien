@@ -34,7 +34,7 @@ public final class ThemeLibrary: @unchecked Sendable {
         self.userThemesDirectory = userThemesDirectory
     }
 
-    /// Built-in names first, then user themes (`*.json`, `*.jsonc`, `*.tmTheme`) sorted by name.
+    /// Built-in names first, then user themes (loose files and installed packages) sorted by name.
     /// User themes whose name collides with a built-in or an earlier user theme are skipped.
     public var availableThemeNames: [String] {
         var names = [Self.builtInDarkName, Self.builtInLightName]
@@ -59,7 +59,16 @@ public final class ThemeLibrary: @unchecked Sendable {
         _ = userThemes()
         lock.lock(); defer { lock.unlock() }
         var result: [String: String] = [:]
-        for (path, entry) in fileCache { if let e = entry.error { result[(path as NSString).lastPathComponent] = e } }
+        for (path, entry) in fileCache {
+            guard let e = entry.error else { continue }
+            // Package variants are keyed "<dir>/fien-package.json#<label>".
+            if let hash = path.range(of: "#") {
+                let dir = ((String(path[..<hash.lowerBound]) as NSString).deletingLastPathComponent as NSString).lastPathComponent
+                result["\(dir): \(path[hash.upperBound...])"] = e
+            } else {
+                result[(path as NSString).lastPathComponent] = e
+            }
+        }
         return result
     }
 
@@ -67,6 +76,10 @@ public final class ThemeLibrary: @unchecked Sendable {
     /// same name) and returns the theme's name.
     @discardableResult
     public func importTheme(from url: URL) throws -> String {
+        if url.pathExtension.lowercased() == "vsix" {
+            let pkg = try install(try ThemeExtension.open(vsix: url), source: "file")
+            return pkg.variants.map(\.label).joined(separator: ", ")
+        }
         let theme = try Theme.load(contentsOf: url)
         let fm = FileManager.default
         try fm.createDirectory(at: userThemesDirectory, withIntermediateDirectories: true)
@@ -79,6 +92,98 @@ public final class ThemeLibrary: @unchecked Sendable {
         fileCache[destination.path] = nil
         lock.unlock()
         return theme.name
+    }
+
+    // MARK: Packages
+
+    /// The folder of an installed package.
+    public func packageDirectory(_ id: String) -> URL {
+        userThemesDirectory.appendingPathComponent(id, isDirectory: true)
+    }
+
+    /// Installed theme packages (one folder each, with a `fien-package.json`), sorted by name.
+    public var installedPackages: [ThemePackageManifest] {
+        let fm = FileManager.default
+        guard let dirs = try? fm.contentsOfDirectory(at: userThemesDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        else { return [] }
+        return dirs.compactMap { Self.readManifest($0) }
+            .sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+
+    /// Themes installed as loose files (not from a package): file name → theme name.
+    public var looseThemeFiles: [(file: String, name: String)] {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(at: userThemesDirectory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        else { return [] }
+        return urls.filter { Self.themeExtensions.contains($0.pathExtension.lowercased()) }
+            .compactMap { u in (try? Theme.load(contentsOf: u)).map { (u.lastPathComponent, $0.name) } }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Copies an extension's theme files (and whatever they include) into its own folder,
+    /// replacing an earlier install of the same package. Fails if no variant loads.
+    @discardableResult
+    public func install(_ ext: ThemeExtension, source: String) throws -> ThemePackageManifest {
+        var files: [String: Data] = [:]
+        var loaded: [ThemeVariant] = []
+        var firstError: (any Error)?
+        for v in ext.variants {
+            var read: [String: Data] = [:]
+            do {
+                _ = try ext.load(v, record: { read[$0] = $1 })
+                files.merge(read) { a, _ in a }
+                loaded.append(v)
+            } catch {
+                firstError = firstError ?? error
+            }
+        }
+        guard !loaded.isEmpty else { throw firstError ?? ThemeError.invalidFormat("no theme could be loaded") }
+        let fm = FileManager.default
+        let dir = packageDirectory(ext.id)
+        let staging = userThemesDirectory.appendingPathComponent(".install-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+        for (path, data) in files {
+            let dest = staging.appendingPathComponent(path)
+            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: dest)
+        }
+        let manifest = ThemePackageManifest(id: ext.id, displayName: ext.displayName, publisher: ext.publisher, version: ext.version,
+                                            source: source, description: ext.description, variants: loaded, installed: Date())
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        enc.dateEncodingStrategy = .iso8601
+        try enc.encode(manifest).write(to: staging.appendingPathComponent(Self.manifestName))
+        if fm.fileExists(atPath: dir.path) { try fm.removeItem(at: dir) }
+        try fm.moveItem(at: staging, to: dir)
+        reload()
+        return manifest
+    }
+
+    /// Removes an installed package.
+    public func uninstall(_ id: String) throws {
+        let dir = packageDirectory(id)
+        guard Self.readManifest(dir) != nil else { return }
+        try FileManager.default.removeItem(at: dir)
+        reload()
+    }
+
+    /// Removes a loose theme file imported earlier.
+    public func removeLooseTheme(file: String) throws {
+        let url = userThemesDirectory.appendingPathComponent(file)
+        guard url.deletingLastPathComponent().standardizedFileURL == userThemesDirectory.standardizedFileURL else { return }
+        try FileManager.default.removeItem(at: url)
+        reload()
+    }
+
+    static let manifestName = "fien-package.json"
+    static let themeExtensions: Set<String> = ["json", "jsonc", "tmtheme", "sublime-color-scheme"]
+
+    static func readManifest(_ dir: URL) -> ThemePackageManifest? {
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent(manifestName)) else { return nil }
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        return try? dec.decode(ThemePackageManifest.self, from: data)
     }
 
     /// Drops cached user themes so the next lookup re-reads the directory.
@@ -94,8 +199,12 @@ public final class ThemeLibrary: @unchecked Sendable {
             at: userThemesDirectory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]
         ) else { return [] }
         let candidates = urls
-            .filter { ["json", "jsonc", "tmtheme"].contains($0.pathExtension.lowercased()) }
+            .filter { Self.themeExtensions.contains($0.pathExtension.lowercased()) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let packages = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .map { $0.appendingPathComponent(Self.manifestName) }
+            .filter { fm.fileExists(atPath: $0.path) }
+            .sorted { $0.path < $1.path }
 
         lock.lock(); defer { lock.unlock() }
         var themes: [Theme] = []
@@ -114,6 +223,28 @@ public final class ThemeLibrary: @unchecked Sendable {
                 themes.append(t)
             } catch {
                 fileCache[path] = CachedFile(modified: modified, theme: nil, error: String(describing: error))
+            }
+        }
+        for manifestURL in packages {
+            let modified = (try? manifestURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let dir = manifestURL.deletingLastPathComponent()
+            guard let manifest = Self.readManifest(dir) else { continue }
+            let ext = try? ThemeExtension.open(directoryWithoutManifest: dir, manifest: manifest)
+            for v in manifest.variants {
+                let key = manifestURL.path + "#" + v.label
+                live.insert(key)
+                if let cached = fileCache[key], cached.modified == modified {
+                    if let t = cached.theme { themes.append(t) }
+                    continue
+                }
+                do {
+                    guard let ext else { throw ThemeError.invalidFormat("unreadable package") }
+                    let t = try ext.theme(v)
+                    fileCache[key] = CachedFile(modified: modified, theme: t, error: nil)
+                    themes.append(t)
+                } catch {
+                    fileCache[key] = CachedFile(modified: modified, theme: nil, error: String(describing: error))
+                }
             }
         }
         for key in fileCache.keys where !live.contains(key) { fileCache[key] = nil }

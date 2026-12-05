@@ -6,6 +6,7 @@ import FienLSP
 import FienPrefsUI
 import FienSettings
 import FienTheme
+import FienThemeStore
 import FienWorkspace
 
 /// Process-wide state: settings, keymap, themes, windows, session/hot exit and the CLI socket.
@@ -17,6 +18,10 @@ public final class AppController: NSObject, NSApplicationDelegate {
     public let settings: SettingsStore
     public let keymap: KeymapStore
     public let themes = ThemeLibrary()
+    /// Theme catalog and installer (Settings ▸ Themes and "Theme: Browse Themes").
+    @ObservationIgnored public lazy var themeStore = ThemeStore(library: themes)
+    /// A theme shown on every window without being saved (Themes page / palette preview).
+    @ObservationIgnored private var previewTheme: Theme?
     public let servers = ServerManager()
     public let commands = CommandRegistry()
     public private(set) var theme: Theme = ThemeLibrary.builtInDark
@@ -25,9 +30,10 @@ public final class AppController: NSObject, NSApplicationDelegate {
     @ObservationIgnored private var ipc: IPCServer?
     /// Settings page state, shared by every window's Settings tab.
     @ObservationIgnored lazy var preferences: PreferencesController = PreferencesController(
-        settings: settings, keymap: keymap, themes: themes, servers: servers,
+        settings: settings, keymap: keymap, themeStore: themeStore, servers: servers,
         onOpenFile: { [weak self] url in self?.open(urls: [url], newWindow: false) },
         onThemesChanged: { [weak self] in self?.updateTheme() },
+        onPreviewTheme: { [weak self] t in self?.setPreviewTheme(t) },
         onRestartServers: { [weak self] in
             guard let self else { return }
             for w in self.windows { w.workspace.lsp.applyOverrides(); Task { await w.workspace.lsp.restartAll() } }
@@ -82,6 +88,10 @@ public final class AppController: NSObject, NSApplicationDelegate {
             for id in ids {
                 try? await Task.sleep(for: .seconds(1))
                 guard let w = windows.first else { return }
+                if id.hasPrefix("palette_move:") {
+                    w.palette.move(Int(id.dropFirst("palette_move:".count)) ?? 1)
+                    continue
+                }
                 if id.hasPrefix("palette_query:") {
                     w.palette.query = String(id.dropFirst("palette_query:".count))
                     let titles = w.palette.results.map(\.item.title)
@@ -156,6 +166,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
     }
 
     func register(_ wc: WorkspaceWindowController) {
+        wc.window?.appearance = NSAppearance(named: theme.isDark ? .darkAqua : .aqua)
         windows.append(wc)
         wc.workspace.lsp.applyOverrides()
         wc.workspace.onContentChanged = { [weak self] in self?.scheduleSessionSave() }
@@ -213,12 +224,18 @@ public final class AppController: NSObject, NSApplicationDelegate {
 
     // MARK: Themes
 
+    /// Shows `t` everywhere without saving it; nil goes back to the configured theme.
+    func setPreviewTheme(_ t: Theme?) {
+        previewTheme = t
+        updateTheme()
+    }
+
     func updateTheme() {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let s = settings.settings
         let name = dark ? s.themeDark : s.themeLight
-        let t = themes.theme(named: name) ?? (dark ? ThemeLibrary.builtInDark : ThemeLibrary.builtInLight)
-        if t.name != theme.name || t.isDark != theme.isDark { theme = t }
+        let t = previewTheme ?? themes.theme(named: name) ?? (dark ? ThemeLibrary.builtInDark : ThemeLibrary.builtInLight)
+        theme = t
         for w in windows { w.themeChanged() }
     }
 

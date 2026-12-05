@@ -3,16 +3,18 @@ import SwiftUI
 import FienSettings
 import FienLSP
 import FienTheme
+import FienThemeStore
 
 /// The tabs of the preferences window.
 public enum PreferencesTab: String, CaseIterable, Sendable {
-    case general, editor, appearance, keybindings, languageServers
+    case general, editor, appearance, themes, keybindings, languageServers
 
     var title: String {
         switch self {
         case .general: "General"
         case .editor: "Editor"
         case .appearance: "Appearance"
+        case .themes: "Themes"
         case .keybindings: "Key Bindings"
         case .languageServers: "Languages"
         }
@@ -23,6 +25,7 @@ public enum PreferencesTab: String, CaseIterable, Sendable {
         case .general: "gearshape"
         case .editor: "character.cursor.ibeam"
         case .appearance: "paintpalette"
+        case .themes: "swatchpalette"
         case .keybindings: "keyboard"
         case .languageServers: "server.rack"
         }
@@ -36,8 +39,9 @@ public enum PreferencesTab: String, CaseIterable, Sendable {
         case .editor: ["font", "size", "ligatures", "line height", "tab", "spaces", "indent", "indentation", "wrap",
                        "rulers", "whitespace", "line numbers", "cursor", "blink", "scroll", "brackets", "trim",
                        "newline", "spell", "git gutter", "completion", "suggest", "words"]
-        case .appearance: ["theme", "dark", "light", "color", "colour", "import", "layout", "tabs", "vertical tabs",
-                           "sidebar", "left", "right", "top", "bottom"]
+        case .appearance: ["dark", "light", "layout", "tabs", "vertical tabs", "sidebar", "left", "right", "top", "bottom"]
+        case .themes: ["theme", "themes", "color", "colour", "scheme", "browse", "install", "marketplace", "open vsx",
+                       "vs code", "vscode", "sublime", "tmtheme", "vsix", "import", "dark", "light"]
         case .keybindings: ["keys", "shortcut", "keymap", "binding", "chord"]
         case .languageServers: ["lsp", "language server", "install", "completion", "diagnostics", "restart", "path"]
         }
@@ -60,65 +64,52 @@ final class PreferencesModel {
     let settings: SettingsStore
     let keymap: KeymapStore
     let themes: ThemeLibrary
+    let themeStore: ThemeStore
     let servers: ServerManager
     let onOpenFile: (URL) -> Void
     let onThemesChanged: () -> Void
+    /// Shows a theme on every window without saving it; nil restores the configured theme.
+    let onPreviewTheme: (Theme?) -> Void
     let onRestartServers: () -> Void
+    /// The theme being previewed from the Themes page, if any.
+    var previewing: (entryID: String, theme: Theme)?
 
-    init(settings: SettingsStore, keymap: KeymapStore, themes: ThemeLibrary, servers: ServerManager,
+    init(settings: SettingsStore, keymap: KeymapStore, themeStore: ThemeStore, servers: ServerManager,
          onOpenFile: @escaping (URL) -> Void, onThemesChanged: @escaping () -> Void,
-         onRestartServers: @escaping () -> Void) {
+         onPreviewTheme: @escaping (Theme?) -> Void, onRestartServers: @escaping () -> Void) {
         self.settings = settings
         self.keymap = keymap
-        self.themes = themes
+        self.themes = themeStore.library
+        self.themeStore = themeStore
         self.servers = servers
         self.onOpenFile = onOpenFile
         self.onThemesChanged = onThemesChanged
+        self.onPreviewTheme = onPreviewTheme
         self.onRestartServers = onRestartServers
     }
-}
 
-/// The single Fien settings window.
-@MainActor
-public final class PreferencesWindowController: NSWindowController {
-    private let model: PreferencesModel
+    /// Whether the system is in Dark mode (which slot "use" applies to).
+    var systemIsDark: Bool { NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
 
-    public init(settings: SettingsStore, keymap: KeymapStore, themes: ThemeLibrary, servers: ServerManager,
-                onOpenFile: @escaping (URL) -> Void,
-                onThemesChanged: @escaping () -> Void,
-                onRestartServers: @escaping () -> Void) {
-        let model = PreferencesModel(settings: settings, keymap: keymap, themes: themes, servers: servers,
-                                     onOpenFile: onOpenFile, onThemesChanged: onThemesChanged,
-                                     onRestartServers: onRestartServers)
-        self.model = model
-        let hosting = NSHostingController(rootView: PreferencesRootView(model: model))
-        hosting.sizingOptions = []
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 820, height: 560),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered, defer: false
-        )
-        window.contentViewController = hosting
-        window.title = "Settings"
-        window.titlebarAppearsTransparent = true
-        window.toolbarStyle = .unified
-        window.minSize = NSSize(width: 680, height: 440)
-        window.setContentSize(NSSize(width: 820, height: 560))
-        window.isReleasedWhenClosed = false
-        window.setFrameAutosaveName("FienPreferencesWindow")
-        window.center()
-        super.init(window: window)
+    func preview(_ theme: Theme, entryID: String) {
+        previewing = (entryID, theme)
+        onPreviewTheme(theme)
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    func cancelPreview() {
+        guard previewing != nil else { return }
+        previewing = nil
+        onPreviewTheme(nil)
+    }
 
-    /// Shows the window (bringing it to the front), optionally switching to `tab`.
-    public func show(tab: PreferencesTab?) {
-        if let tab { model.selectedTab = tab }
-        showWindow(nil)
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+    /// Saves theme names into the light and/or dark slots and ends any preview.
+    func useTheme(dark: String?, light: String?) {
+        if let dark { settings.update(\.themeDark, dark) }
+        if let light { settings.update(\.themeLight, light) }
+        previewing = nil
+        onPreviewTheme(nil)
+        themesRevision += 1
+        onThemesChanged()
     }
 }
 
@@ -127,14 +118,18 @@ public final class PreferencesWindowController: NSWindowController {
 public final class PreferencesController {
     let model: PreferencesModel
 
-    public init(settings: SettingsStore, keymap: KeymapStore, themes: ThemeLibrary, servers: ServerManager,
+    public init(settings: SettingsStore, keymap: KeymapStore, themeStore: ThemeStore, servers: ServerManager,
                 onOpenFile: @escaping (URL) -> Void,
                 onThemesChanged: @escaping () -> Void,
+                onPreviewTheme: @escaping (Theme?) -> Void,
                 onRestartServers: @escaping () -> Void) {
-        model = PreferencesModel(settings: settings, keymap: keymap, themes: themes, servers: servers,
+        model = PreferencesModel(settings: settings, keymap: keymap, themeStore: themeStore, servers: servers,
                                  onOpenFile: onOpenFile, onThemesChanged: onThemesChanged,
-                                 onRestartServers: onRestartServers)
+                                 onPreviewTheme: onPreviewTheme, onRestartServers: onRestartServers)
     }
+
+    /// Ends a theme preview started from the Themes page (e.g. when the Settings tab closes).
+    public func cancelThemePreview() { model.cancelPreview() }
 
     /// Switches the page shown (nil keeps the current one).
     public func select(_ tab: PreferencesTab?) {
@@ -212,6 +207,7 @@ struct PreferencesRootView: View {
         case .general: GeneralPane(model: model)
         case .editor: EditorPane(model: model)
         case .appearance: AppearancePane(model: model)
+        case .themes: ThemesPane(model: model)
         case .keybindings: KeybindingsPane(model: model)
         case .languageServers: LanguageServersPane(model: model)
         }

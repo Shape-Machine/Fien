@@ -144,7 +144,8 @@ enum Commands {
             try? FileManager.default.createDirectory(at: app.themes.userThemesDirectory, withIntermediateDirectories: true)
             NSWorkspace.shared.open(app.themes.userThemesDirectory)
         }
-        r.add("select_theme", "Preferences: Select Theme", "Preferences") { ctx in ctx.window?.showPalette(.themes) }
+        r.add("select_theme", "Theme: Select or Browse Themes…", "Theme") { ctx in ctx.window?.showPalette(.themes) }
+        r.add("browse_themes", "Theme: Open Theme Gallery", "Theme") { _ in app.showPreferences(tab: .themes) }
         r.add("install_cli", "Install ‘fien’ Command Line Tool", "Preferences") { _ in app.installCommandLineTool() }
 
         // MARK: Navigation / palette
