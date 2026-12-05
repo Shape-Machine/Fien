@@ -1,0 +1,51 @@
+import SwiftUI
+import FienSettings
+
+struct GeneralPane: View {
+    let model: PreferencesModel
+
+    var body: some View {
+        let store = model.settings
+        let s = store.settings
+        VStack(spacing: 0) {
+            PaneHeader(title: "General", subtitle: "Changes save to settings.json as you make them.")
+            Form {
+                if let error = store.loadError {
+                    Section { ErrorText(message: error) }
+                }
+                Section("Session") {
+                    Toggle("Hot exit (keep unsaved changes across restarts)", isOn: store.binding(\.hotExit))
+                    Toggle("Restore previous session on launch", isOn: store.binding(\.restoreSession))
+                }
+                Section {
+                    CommitTextField(title: "Exclude from file tree", value: ListText.join(s.fileExcludePatterns),
+                                    prompt: ".git, .DS_Store") { store.update(\.fileExcludePatterns, ListText.split($0)) }
+                    CommitTextField(title: "Exclude from search", value: ListText.join(s.searchExcludePatterns),
+                                    prompt: "node_modules, dist") { store.update(\.searchExcludePatterns, ListText.split($0)) }
+                    Toggle("Respect .gitignore", isOn: store.binding(\.respectGitignore))
+                } header: {
+                    Text("Files & Search")
+                } footer: {
+                    Text("Comma-separated glob patterns. Press Return to apply.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Terminal") {
+                    CommitTextField(title: "Shell", value: s.terminalShell, prompt: "Default ($SHELL)") {
+                        store.update(\.terminalShell, $0.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                    NumberRow(title: "Font size", value: store.binding(\.terminalFontSize), range: 6...48)
+                }
+                Section {
+                    NumberRow(title: "Large file threshold (MB)", value: store.binding(\.largeFileThresholdMB),
+                              range: 1...4096)
+                } header: {
+                    Text("Large Files")
+                } footer: {
+                    Text("Files above this size open without syntax highlighting or soft wrap.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .formStyle(.grouped)
+        }
+    }
+}

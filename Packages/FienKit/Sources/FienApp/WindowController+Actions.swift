@@ -1,0 +1,454 @@
+import AppKit
+import FienBuffer
+import FienEditor
+import FienEditorView
+import FienTerminal
+import FienWorkspace
+
+extension WorkspaceWindowController {
+    // MARK: Opening
+
+    @discardableResult
+    func openFile(_ url: URL, line: Int? = nil, column: Int? = nil, createIfMissing: Bool = false) -> Document? {
+        recordJump()
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: url.path) {
+            if let existing = workspace.document(for: url) {
+                workspace.select(existing, in: workspace.activeGroup)
+                return existing
+            }
+            guard createIfMissing else {
+                app.alert("Can’t open “\(url.lastPathComponent)”", "The file doesn’t exist.")
+                return nil
+            }
+            let loaded = LoadedText(buffer: TextBuffer(), encoding: .utf8, lineEnding: .lf, isMapped: false, fileSize: 0, looksBinary: false)
+            let doc = Document(url: url, loaded: loaded, settings: workspace.settings)
+            workspace.adopt(doc, inGroup: workspace.activeGroupIndex, select: true)
+            activeEditorChanged()
+            focusEditor()
+            return doc
+        }
+        do {
+            let doc = try workspace.open(url, line: line, column: column)
+            if doc.looksBinary { workspace.statusMessage = "“\(doc.displayName)” looks like a binary file." }
+            if doc.isMapped { workspace.statusMessage = "Large file mode: syntax highlighting and language features are off." }
+            activeEditorChanged()
+            if line != nil { revealCaret(of: doc) }
+            focusEditor()
+            return doc
+        } catch {
+            app.alert("Can’t open “\(url.lastPathComponent)”", error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// Selects `range` in `doc` (opening it in the active group) and scrolls it into view.
+    func select(_ range: Range<Int>, in doc: Document) {
+        let len = doc.editor.buffer.length
+        doc.editor.setSelection(Selection(anchor: min(range.lowerBound, len), head: min(range.upperBound, len)))
+        if !workspace.activeGroup.tabs.contains(where: { $0.id == doc.id }) { workspace.activeGroup.tabs.append(doc) }
+        workspace.select(doc, in: workspace.activeGroup)
+        activeEditorChanged()
+        revealCaret(of: doc)
+        focusEditor()
+    }
+
+    func revealCaret(of doc: Document) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let v = self.editorView(for: doc, in: self.workspace.activeGroup)
+            v.editor.revealCarets()
+            v.scrollToCaret(center: true)
+        }
+    }
+
+    // MARK: Jump history
+
+    func recordJump() {
+        guard let d = workspace.activeDocument else { return }
+        let off = d.editor.selections.primary.head
+        if let last = jumpBack.last, last.0 == d.id, abs(last.2 - off) < 200 { return }
+        jumpBack.append((d.id, d.url, off))
+        if jumpBack.count > 100 { jumpBack.removeFirst() }
+        jumpForward.removeAll()
+    }
+
+    func jump(back: Bool) {
+        guard let target = back ? jumpBack.popLast() : jumpForward.popLast() else { NSSound.beep(); return }
+        if let d = workspace.activeDocument {
+            let cur = (d.id, d.url, d.editor.selections.primary.head)
+            if back { jumpForward.append(cur) } else { jumpBack.append(cur) }
+        }
+        let doc = workspace.allDocuments.first { $0.id == target.0 } ?? target.1.flatMap { try? workspace.open($0) }
+        guard let doc else { return }
+        select(target.2..<target.2, in: doc)
+    }
+
+    // MARK: Saving
+
+    func save(_ doc: Document?) {
+        guard let doc else { return }
+        guard doc.url != nil else { saveAs(doc); return }
+        if doc.diskChangedExternally() {
+            let a = NSAlert()
+            a.messageText = "“\(doc.displayName)” was modified by another application."
+            a.informativeText = "Saving will overwrite those changes."
+            a.addButton(withTitle: "Save Anyway")
+            a.addButton(withTitle: "Cancel")
+            guard a.runModal() == .alertFirstButtonReturn else { return }
+        }
+        do {
+            try workspace.save(doc)
+            updateTitle()
+            if findBar.isVisible { findBar.refresh() }
+        } catch {
+            app.alert("Couldn’t save “\(doc.displayName)”", error.localizedDescription)
+        }
+    }
+
+    @discardableResult
+    func saveAs(_ doc: Document?) -> Bool {
+        guard let doc else { return false }
+        let p = NSSavePanel()
+        p.nameFieldStringValue = doc.url?.lastPathComponent ?? doc.untitledName
+        p.directoryURL = doc.url?.deletingLastPathComponent() ?? workspace.rootURL
+        p.canCreateDirectories = true
+        guard p.runModal() == .OK, let u = p.url else { return false }
+        do {
+            try workspace.save(doc, to: u)
+            updateTitle()
+            return true
+        } catch {
+            app.alert("Couldn’t save “\(u.lastPathComponent)”", error.localizedDescription)
+            return false
+        }
+    }
+
+    func saveAll() {
+        for d in workspace.dirtyDocuments { save(d) }
+    }
+
+    // MARK: Closing
+
+    func closeTab(_ doc: Document, in group: EditorGroup) {
+        let elsewhere = workspace.groups.contains { $0.id != group.id && $0.tabs.contains { $0.id == doc.id } }
+        if doc.isDirty && !elsewhere {
+            let a = NSAlert()
+            a.messageText = "Do you want to save the changes you made to “\(doc.displayName)”?"
+            a.informativeText = "Your changes will be lost if you don’t save them."
+            a.addButton(withTitle: "Save")
+            a.addButton(withTitle: "Cancel")
+            a.addButton(withTitle: "Don’t Save")
+            switch a.runModal() {
+            case .alertFirstButtonReturn:
+                save(doc)
+                if doc.isDirty { return }
+            case .alertSecondButtonReturn:
+                return
+            default: break
+            }
+        }
+        if let u = doc.url, !elsewhere { app.closedTabs.append(u) }
+        releaseEditorView(group: group, doc: doc)
+        workspace.close(doc, in: group, force: true)
+        pruneEditorViews()
+        activeEditorChanged()
+        checkWaiters()
+        if workspace.groups.allSatisfy({ $0.tabs.isEmpty }) && workspace.rootURL == nil {
+            // Keep the window useful: an empty untitled tab, like Sublime.
+            _ = workspace.newUntitled()
+        }
+        focusEditor()
+    }
+
+    /// Asks about unsaved documents. Returns false if the user cancelled.
+    func confirmCloseDirtyDocuments(_ docs: [Document]) -> Bool {
+        guard !docs.isEmpty else { return true }
+        if docs.count == 1 {
+            let d = docs[0]
+            let a = NSAlert()
+            a.messageText = "Do you want to save the changes you made to “\(d.displayName)”?"
+            a.addButton(withTitle: "Save")
+            a.addButton(withTitle: "Cancel")
+            a.addButton(withTitle: "Don’t Save")
+            switch a.runModal() {
+            case .alertFirstButtonReturn: save(d); return !d.isDirty
+            case .alertSecondButtonReturn: return false
+            default: return true
+            }
+        }
+        let a = NSAlert()
+        a.messageText = "You have \(docs.count) documents with unsaved changes."
+        a.informativeText = docs.map(\.displayName).prefix(8).joined(separator: ", ")
+        a.addButton(withTitle: "Save All")
+        a.addButton(withTitle: "Cancel")
+        a.addButton(withTitle: "Discard Changes")
+        switch a.runModal() {
+        case .alertFirstButtonReturn:
+            for d in docs { save(d) }
+            return docs.allSatisfy { !$0.isDirty }
+        case .alertSecondButtonReturn: return false
+        default: return true
+        }
+    }
+
+    // MARK: Find
+
+    func showFind(replace: Bool) {
+        findBar.editor = activeEditorView?.editor
+        findBar.show(replace: replace, seedFromSelection: true)
+        ui.decorationRevision += 1
+    }
+
+    func hideFind() {
+        findBar.hide()
+        findMatchesCleared()
+        focusEditor()
+    }
+
+    func findMatchesCleared() {
+        if let v = activeEditorView { refreshDecorations(v) }
+    }
+
+    func findNext(previous: Bool) {
+        if findBar.query.isEmpty {
+            findBar.editor = activeEditorView?.editor
+            findBar.useSelectionForFind()
+        } else if findBar.editor !== activeEditorView?.editor {
+            findBar.editor = activeEditorView?.editor
+        }
+        if previous { findBar.findPrevious() } else { findBar.findNext() }
+        activeEditorView?.scrollToCaret(center: true)
+    }
+
+    func showProjectSearch() {
+        if let e = activeEditorView?.editor {
+            let sel = e.selections.primary
+            if !sel.isEmpty, sel.range.count < 200 {
+                let t = e.buffer.string(in: sel.range)
+                if !t.contains("\n") { projectSearch.query = t }
+            }
+        }
+        ui.panel = .search
+        projectSearch.focusRequest += 1
+    }
+
+    // MARK: Panels
+
+    func togglePanel(_ kind: PanelKind, show: Bool? = nil) {
+        let visible = ui.panel == kind
+        let target = show ?? !visible
+        if target {
+            ui.panel = kind
+            if kind == .terminal {
+                if terminals.isEmpty { newTerminal() } else { focusTerminal() }
+            }
+        } else {
+            ui.panel = nil
+            focusEditor()
+        }
+    }
+
+    func newTerminal() {
+        let s = workspace.settings
+        let t = TerminalSession(shell: s.terminalShell, workingDirectory: workspace.rootURL ?? workspace.activeDocument?.url?.deletingLastPathComponent(),
+                                fontSize: CGFloat(s.terminalFontSize))
+        applyTerminalTheme(t)
+        t.onTitleChange = { [weak self] _ in self?.ui.terminalRevision += 1 }
+        t.onExit = { [weak self, weak t] _ in
+            guard let self, let t else { return }
+            self.closeTerminal(t)
+        }
+        terminals.append(t)
+        activeTerminal = terminals.count - 1
+        ui.panel = .terminal
+        ui.terminalRevision += 1
+        t.start()
+        focusTerminal()
+    }
+
+    func closeTerminal(_ t: TerminalSession) {
+        t.terminate()
+        terminals.removeAll { $0 === t }
+        activeTerminal = max(0, min(activeTerminal, terminals.count - 1))
+        ui.terminalRevision += 1
+        if terminals.isEmpty && ui.panel == .terminal { ui.panel = nil; focusEditor() }
+    }
+
+    func focusTerminal() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.activeTerminal < self.terminals.count else { return }
+            let v = self.terminals[self.activeTerminal].view
+            if v.window != nil { self.window?.makeFirstResponder(v) }
+        }
+    }
+
+    func applyTerminalTheme(_ t: TerminalSession) {
+        let th = app.theme
+        func c(_ x: FienThemeColor) -> NSColor { NSColor(cgColor: x.cgColor) ?? .textColor }
+        t.applyColors(foreground: c(th.foreground), background: c(th.background), caret: c(th.caret), selection: c(th.selection))
+    }
+
+    // MARK: Markdown preview
+
+    func toggleMarkdownPreview() {
+        guard let d = workspace.activeDocument else { return }
+        if ui.markdownPreview.contains(d.id) { ui.markdownPreview.remove(d.id) } else { ui.markdownPreview.insert(d.id) }
+    }
+
+    // MARK: Sidebar
+
+    func revealActiveInSidebar() {
+        guard let u = workspace.activeDocument?.url, let tree = workspace.folder(containing: u)?.tree else { return }
+        ui.sidebarVisible = true
+        tree.reveal(u)
+    }
+
+    /// Adds a folder to this window's project (or makes it the project folder if none is open).
+    func addFolder(_ url: URL) {
+        if workspace.folders.isEmpty { workspace.setRoot(url) }
+        else if !workspace.addFolder(url) { return }
+        ui.sidebarVisible = true
+        app.noteRecent(folder: url)
+        updateTitle()
+        app.scheduleSessionSave()
+    }
+
+    /// Asks for one or more folders to add to the project.
+    func chooseFoldersToAdd() {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true
+        p.canChooseFiles = false
+        p.allowsMultipleSelection = true
+        p.prompt = "Add"
+        p.message = "Choose folders to add to this project"
+        guard let w = window else { if p.runModal() == .OK { p.urls.forEach(addFolder) }; return }
+        p.beginSheetModal(for: w) { [weak self] r in
+            guard r == .OK else { return }
+            MainActor.assumeIsolated { p.urls.forEach { self?.addFolder($0) } }
+        }
+    }
+
+    // MARK: Editing helpers
+
+    /// Pastes, then shifts the pasted lines after the first so their indentation matches the caret line's.
+    func pasteAndIndent() {
+        guard let v = activeEditorView else { return }
+        let e = v.editor
+        let first = e.buffer.line(at: e.selections.primary.lower)
+        let target = e.lineBytes(first).prefix { $0 == 32 || $0 == 9 }
+        v.paste(nil)
+        let last = e.buffer.line(at: e.selections.primary.head)
+        guard last > first else { return }
+        let rest = (first + 1)...last
+        let indents = rest.compactMap { l -> Int? in
+            let b = e.lineBytes(l)
+            guard b.contains(where: { $0 != 32 && $0 != 9 }) else { return nil }
+            return b.prefix { $0 == 32 || $0 == 9 }.count
+        }
+        guard let minIndent = indents.min() else { return }
+        var edits: [FienEditor.TextEdit] = []
+        for l in rest {
+            let b = e.lineBytes(l)
+            guard b.contains(where: { $0 != 32 && $0 != 9 }) else { continue }
+            let start = e.buffer.lineStart(l)
+            edits.append(FienEditor.TextEdit(range: start..<(start + minIndent), text: Array(target)))
+        }
+        e.transact(edits)
+    }
+
+    func convertIndentation(toSpaces: Bool) {
+        guard let e = activeEditorView?.editor else { return }
+        let tab = e.config.tabSize
+        var edits: [FienEditor.TextEdit] = []
+        for l in 0..<e.buffer.lineCount {
+            let bytes = e.lineBytes(l)
+            let ws = bytes.prefix { $0 == 32 || $0 == 9 }
+            guard !ws.isEmpty else { continue }
+            var col = 0
+            for b in ws { col = b == 9 ? (col / tab + 1) * tab : col + 1 }
+            let replacement = toSpaces ? String(repeating: " ", count: col)
+                : String(repeating: "\t", count: col / tab) + String(repeating: " ", count: col % tab)
+            if Array(replacement.utf8) != Array(ws) {
+                let start = e.buffer.lineStart(l)
+                edits.append(FienEditor.TextEdit(range: start..<(start + ws.count), string: replacement))
+            }
+        }
+        e.transact(edits)
+        var c = e.config
+        c.insertSpaces = toSpaces
+        e.config = c
+        ui.selectionRevision += 1
+    }
+
+    func setIndentation(spaces: Bool, size: Int?) {
+        guard let e = activeEditorView?.editor else { return }
+        var c = e.config
+        c.insertSpaces = spaces
+        if let size { c.tabSize = size }
+        e.config = c
+        for v in editorViews.values where v.editor === e { v.needsDisplay = true }
+        ui.selectionRevision += 1
+    }
+
+    // MARK: Context menu
+
+    func contextMenu(at offset: Int, in v: EditorView) -> NSMenu? {
+        let m = NSMenu()
+        func item(_ title: String, _ command: String) {
+            let i = NSMenuItem(title: title, action: #selector(MenuDispatcher.runCommand(_:)), keyEquivalent: "")
+            i.target = MenuDispatcher.shared
+            i.representedObject = command
+            MainMenu.applyShortcut(i, command: command, args: nil, keymap: app.keymap)
+            m.addItem(i)
+        }
+        if let d = document(of: v), let err = spell.errors[d.id]?.first(where: { $0.contains(offset) || $0.upperBound == offset }) {
+            let word = v.editor.buffer.string(in: err)
+            let guesses = spell.guesses(for: word)
+            for g in guesses.prefix(6) {
+                let i = SpellMenuItem(title: g, action: #selector(SpellMenuItem.apply(_:)), keyEquivalent: "")
+                i.target = i
+                i.handler = { [weak v] in v?.editor.transact([FienEditor.TextEdit(range: err, string: g)]) }
+                m.addItem(i)
+            }
+            if guesses.isEmpty { m.addItem(withTitle: "No Guesses Found", action: nil, keyEquivalent: "") }
+            let learn = SpellMenuItem(title: "Learn Spelling", action: #selector(SpellMenuItem.apply(_:)), keyEquivalent: "")
+            learn.target = learn
+            learn.handler = { [weak self] in self?.spell.learn(word); if let d = self?.document(of: v) { self?.spell.invalidate(d.id) } }
+            m.addItem(learn)
+            m.addItem(.separator())
+        }
+        if let d = document(of: v), workspace.lsp.hasServer(d) {
+            item("Go to Definition", "goto_definition")
+            item("Find References", "find_references")
+            item("Rename Symbol…", "rename_symbol")
+            item("Code Actions…", "code_actions")
+            item("Format Document", "format_document")
+            m.addItem(.separator())
+        } else {
+            item("Go to Definition", "goto_definition")
+            m.addItem(.separator())
+        }
+        m.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        m.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        m.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        m.addItem(.separator())
+        item("Toggle Comment", "toggle_comment")
+        item("Fold", "fold")
+        item("Unfold All", "unfold_all")
+        m.addItem(.separator())
+        item("Reveal in Side Bar", "reveal_in_side_bar")
+        item("Copy File Path", "copy_path")
+        return m
+    }
+}
+
+typealias FienThemeColor = FienTheme.ThemeColor
+
+/// Menu item with a closure action.
+final class SpellMenuItem: NSMenuItem {
+    var handler: (() -> Void)?
+    @objc func apply(_ sender: Any?) { handler?() }
+}
+
+import FienTheme

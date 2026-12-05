@@ -1,0 +1,430 @@
+import AppKit
+import SwiftUI
+import Observation
+import FienBuffer
+import FienEditor
+import FienLSP
+import FienSearch
+import FienSettings
+import FienSyntax
+import FienWorkspace
+
+struct PaletteItem: Identifiable {
+    let id = UUID()
+    var title: String
+    var subtitle: String = ""
+    var detail: String = ""
+    var action: @MainActor () -> Void
+    init(title: String, subtitle: String = "", detail: String = "", action: @escaping @MainActor () -> Void) {
+        self.title = title
+        self.subtitle = subtitle
+        self.detail = detail
+        self.action = action
+    }
+}
+
+enum PaletteMode {
+    case commands, files, symbols, workspaceSymbols, line, themes, languages, encodings, lineEndings, indentation
+    case list(title: String, items: [PaletteItem])
+
+    var placeholder: String {
+        switch self {
+        case .commands: "Type a command"
+        case .files: "Go to file (name:line, @symbol, :line, >command)"
+        case .symbols: "Go to symbol in file"
+        case .workspaceSymbols: "Go to symbol in project"
+        case .line: "Line number (line:column)"
+        case .themes: "Select theme"
+        case .languages: "Set syntax"
+        case .encodings: "Reopen with encoding"
+        case .lineEndings: "Line endings"
+        case .indentation: "Indentation"
+        case .list(let t, _): t
+        }
+    }
+
+    var initialQuery: String {
+        switch self {
+        case .symbols: "@"
+        case .line: ":"
+        default: ""
+        }
+    }
+}
+
+struct RankedItem: Identifiable {
+    let item: PaletteItem
+    let matched: [Int]
+    var id: UUID { item.id }
+}
+
+/// Drives the palette overlay: a query, a candidate list and the current selection.
+@MainActor
+@Observable
+final class PaletteModel {
+    var query: String = "" { didSet { refilter() } }
+    private(set) var results: [RankedItem] = []
+    var selected = 0
+    private(set) var mode: PaletteMode = .commands
+    private var base: [PaletteItem] = []
+    private var symbolItems: [PaletteItem] = []
+    private var symbolDoc: UUID?
+    private var workspaceSymbolTask: Task<Void, Never>?
+    weak var controller: WorkspaceWindowController?
+    var focusSerial = 0
+
+    func open(_ m: PaletteMode, controller c: WorkspaceWindowController) {
+        controller = c
+        mode = m
+        base = buildItems(m)
+        symbolItems = []
+        symbolDoc = nil
+        selected = 0
+        focusSerial += 1
+        let q = m.initialQuery
+        if query == q { refilter() } else { query = q }
+    }
+
+    var placeholder: String { mode.placeholder }
+
+    // MARK: Building
+
+    private func buildItems(_ m: PaletteMode) -> [PaletteItem] {
+        guard let c = controller else { return [] }
+        let app = c.app
+        let ws = c.workspace
+        switch m {
+        case .commands:
+            return app.commands.paletteCommands.map { cmd in
+                let keys = app.keymap.resolver.bindings(forCommand: cmd.id).first?.displayString ?? ""
+                return PaletteItem(title: cmd.category.isEmpty || cmd.title.contains(":") ? cmd.title : "\(cmd.category): \(cmd.title)",
+                                   detail: keys) { [weak c] in app.commands.run(cmd.id, window: c) }
+            }
+        case .files:
+            var seen = Set<String>()
+            var out: [PaletteItem] = []
+            for d in ws.activeGroup.tabs.reversed() + ws.allDocuments {
+                let key = d.url?.path ?? d.id.uuidString
+                guard seen.insert(key).inserted else { continue }
+                let rel = d.url.map { ws.displayPath(for: $0) } ?? d.displayName
+                out.append(PaletteItem(title: rel, subtitle: "open") { [weak c] in
+                    guard let c else { return }
+                    c.workspace.select(d, in: c.workspace.activeGroup)
+                    if !c.workspace.activeGroup.tabs.contains(where: { $0.id == d.id }) { c.workspace.activeGroup.tabs.append(d) }
+                    c.activeEditorChanged()
+                    c.focusEditor()
+                })
+            }
+            for f in ws.fileIndex where !seen.contains(f.url.path) {
+                out.append(PaletteItem(title: f.relativePath) { [weak c] in c?.openFile(f.url) })
+            }
+            return out
+        case .themes:
+            let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            return app.themes.availableThemeNames.map { name in
+                PaletteItem(title: name, subtitle: name == app.theme.name ? "current" : "") {
+                    if dark { app.settings.update(\.themeDark, name) } else { app.settings.update(\.themeLight, name) }
+                }
+            }
+        case .languages:
+            return ([Language.plainText] + LanguageRegistry.all).map { lang in
+                PaletteItem(title: lang.name, subtitle: lang.id) { [weak c] in
+                    guard let c, let d = c.workspace.activeDocument else { return }
+                    d.setLanguage(lang, settings: c.workspace.settingsStore.settings(forLanguage: lang.id))
+                    for (k, v) in c.editorViews where k.hasSuffix(d.id.uuidString) { v.highlighter = d.highlighter; v.style = c.style(for: d) }
+                    c.workspace.lsp.documentClosed(d)
+                    c.workspace.lsp.documentOpened(d)
+                    c.ui.selectionRevision += 1
+                }
+            }
+        case .encodings:
+            return TextEncoding.allCases.flatMap { enc in [
+                PaletteItem(title: "Reopen with \(enc.displayName)") { [weak c] in
+                    guard let c, let d = c.workspace.activeDocument else { return }
+                    if d.isDirty {
+                        let a = NSAlert()
+                        a.messageText = "Reopening discards unsaved changes to “\(d.displayName)”."
+                        a.addButton(withTitle: "Reopen")
+                        a.addButton(withTitle: "Cancel")
+                        guard a.runModal() == .alertFirstButtonReturn else { return }
+                    }
+                    do { try d.reopen(with: enc, settings: c.workspace.settings) } catch { c.app.alert("Can’t reopen", error.localizedDescription) }
+                    for (k, v) in c.editorViews where k.hasSuffix(d.id.uuidString) { v.highlighter = d.highlighter }
+                },
+                PaletteItem(title: "Save with \(enc.displayName)") { [weak c] in
+                    guard let c, let d = c.workspace.activeDocument else { return }
+                    d.setEncoding(enc)
+                    c.ui.selectionRevision += 1
+                },
+            ] }
+        case .lineEndings:
+            return LineEnding.allCases.map { le in
+                PaletteItem(title: le.displayName, subtitle: le == .lf ? "Unix / macOS" : le == .crlf ? "Windows" : "Classic Mac") { [weak c] in
+                    c?.workspace.activeDocument?.setLineEnding(le)
+                    c?.ui.selectionRevision += 1
+                }
+            }
+        case .indentation:
+            var out: [PaletteItem] = [
+                PaletteItem(title: "Indent Using Spaces") { [weak c] in c?.setIndentation(spaces: true, size: nil) },
+                PaletteItem(title: "Indent Using Tabs") { [weak c] in c?.setIndentation(spaces: false, size: nil) },
+            ]
+            for n in [2, 3, 4, 8] {
+                out.append(PaletteItem(title: "Tab Width: \(n)") { [weak c] in
+                    guard let c, let e = c.activeEditorView?.editor else { return }
+                    c.setIndentation(spaces: e.config.insertSpaces, size: n)
+                })
+            }
+            out.append(PaletteItem(title: "Convert Indentation to Spaces") { [weak c] in c?.convertIndentation(toSpaces: true) })
+            out.append(PaletteItem(title: "Convert Indentation to Tabs") { [weak c] in c?.convertIndentation(toSpaces: false) })
+            out.append(PaletteItem(title: "Guess Indentation from Buffer") { [weak c] in
+                guard let c, let e = c.activeEditorView?.editor, let g = IndentationDetector.detect(e.buffer) else { return }
+                c.setIndentation(spaces: g.insertSpaces, size: g.insertSpaces ? g.tabSize : nil)
+            })
+            return out
+        case .list(_, let items):
+            return items
+        case .symbols, .workspaceSymbols, .line:
+            return []
+        }
+    }
+
+    // MARK: Filtering
+
+    private func effectiveMode() -> (PaletteMode, String) {
+        if case .files = mode {
+            if query.hasPrefix(">") { return (.commands, String(query.dropFirst())) }
+            if query.hasPrefix("@") { return (.symbols, String(query.dropFirst())) }
+            if query.hasPrefix(":") { return (.line, String(query.dropFirst())) }
+            if query.hasPrefix("#") { return (.workspaceSymbols, String(query.dropFirst())) }
+        }
+        if case .symbols = mode { return (.symbols, query.hasPrefix("@") ? String(query.dropFirst()) : query) }
+        if case .line = mode { return (.line, query.hasPrefix(":") ? String(query.dropFirst()) : query) }
+        return (mode, query)
+    }
+
+    func refilter() {
+        let (m, q) = effectiveMode()
+        switch m {
+        case .line:
+            let parts = q.split(separator: ":").compactMap { Int($0) }
+            if let line = parts.first, let c = controller, let e = c.activeEditorView?.editor {
+                let col = parts.count > 1 ? parts[1] : nil
+                let l = max(1, min(line, e.buffer.lineCount))
+                results = [RankedItem(item: PaletteItem(title: "Go to line \(l)\(col.map { ", column \($0)" } ?? "")", subtitle: "of \(e.buffer.lineCount)") { [weak c] in
+                    guard let c, let d = c.workspace.activeDocument else { return }
+                    let lineBytes = d.editor.buffer.lineBytes(l - 1)
+                    let colOff = col.map { TextUnicode.byteOffset(ofUTF16: max(0, $0 - 1), in: lineBytes) } ?? 0
+                    let off = d.editor.buffer.lineStart(l - 1) + min(colOff, lineBytes.count)
+                    c.recordJump()
+                    c.select(off..<off, in: d)
+                }, matched: [])]
+                c.activeEditorView?.scroll(toLine: l - 1, center: true)
+            } else {
+                results = [RankedItem(item: PaletteItem(title: "Type a line number", subtitle: "") {}, matched: [])]
+            }
+        case .symbols:
+            loadSymbolsIfNeeded()
+            rank(symbolItems, q)
+        case .workspaceSymbols:
+            workspaceSymbolTask?.cancel()
+            guard let c = controller else { return }
+            let query = q
+            workspaceSymbolTask = Task { [weak self, weak c] in
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled, let self, let c else { return }
+                let syms = await c.workspace.lsp.workspaceSymbols(query: query)
+                guard !Task.isCancelled else { return }
+                let items = syms.prefix(500).map { s in
+                    PaletteItem(title: s.name, subtitle: s.containerName ?? "", detail: s.uri.flatMap { URL(string: $0)?.lastPathComponent } ?? "") { [weak c] in
+                        guard let c, let uri = s.uri else { return }
+                        c.navigate(to: Location(uri: uri, range: s.selectionRange))
+                    }
+                }
+                self.rank(Array(items), query)
+            }
+        case .commands where !(isMode(.commands)):
+            rank(buildItems(.commands), q)
+        case .files:
+            // Support "name:line" suffix for files.
+            var fq = q
+            var line: Int?
+            if let r = q.range(of: ":\\d+(:\\d+)?$", options: .regularExpression) {
+                line = Int(q[r].dropFirst().split(separator: ":").first ?? "")
+                fq = String(q[..<r.lowerBound])
+            }
+            if let line {
+                let items = base.map { it -> PaletteItem in
+                    var copy = it
+                    let act = it.action
+                    copy.action = { [weak self] in
+                        act()
+                        guard let c = self?.controller, let d = c.workspace.activeDocument else { return }
+                        let l = max(0, min(line - 1, d.editor.buffer.lineCount - 1))
+                        let off = d.editor.buffer.lineStart(l)
+                        c.select(off..<off, in: d)
+                    }
+                    return copy
+                }
+                rank(items, fq)
+            } else {
+                rank(base, fq)
+            }
+        default:
+            rank(base, q)
+        }
+    }
+
+    private func isMode(_ m: PaletteMode) -> Bool {
+        if case .commands = mode, case .commands = m { return true }
+        return false
+    }
+
+    private func rank(_ items: [PaletteItem], _ q: String) {
+        let ranked = FuzzyMatcher.rank(query: q, candidates: items.map(\.title), limit: 300)
+        results = ranked.map { RankedItem(item: items[$0.index], matched: $0.match.matchedIndices) }
+        selected = min(selected, max(0, results.count - 1))
+        if !q.isEmpty { selected = 0 }
+    }
+
+    private func loadSymbolsIfNeeded() {
+        guard let c = controller, let d = c.workspace.activeDocument, symbolDoc != d.id else { return }
+        symbolDoc = d.id
+        symbolItems = (d.highlighter?.symbols() ?? []).map { s in
+            PaletteItem(title: s.name, subtitle: s.kind.rawValue, detail: "\(d.editor.buffer.line(at: s.range.lowerBound) + 1)") { [weak c] in
+                c?.recordJump()
+                c?.select(s.range, in: d)
+            }
+        }
+        // Prefer language-server symbols when available (more complete), replacing the syntax ones.
+        Task { [weak self, weak c] in
+            guard let c, let syms = await c.workspace.lsp.documentSymbols(d), !syms.isEmpty, let self else { return }
+            let enc = c.workspace.lsp.encoding(for: d)
+            self.symbolItems = syms.flatMap(\.flattened).map { s in
+                let off = LSPCoordinator.offset(s.selectionRange.start, in: d.editor.buffer, encoding: enc)
+                let end = LSPCoordinator.offset(s.selectionRange.end, in: d.editor.buffer, encoding: enc)
+                return PaletteItem(title: s.name, subtitle: s.detail ?? "", detail: "\(s.selectionRange.start.line + 1)") { [weak c] in
+                    c?.recordJump()
+                    c?.select(off..<max(off, end), in: d)
+                }
+            }
+            self.refilter()
+        }
+    }
+
+    func move(_ delta: Int) {
+        guard !results.isEmpty else { return }
+        selected = (selected + delta + results.count) % results.count
+    }
+
+    func commit() {
+        guard selected < results.count else { return }
+        let action = results[selected].item.action
+        controller?.closePalette(refocus: true)
+        action()
+    }
+}
+
+extension WorkspaceWindowController {
+    func showPalette(_ m: PaletteMode) {
+        palette.open(m, controller: self)
+        ui.palette = m
+        ui.paletteSerial += 1
+    }
+
+    func closePalette(refocus: Bool) {
+        ui.palette = nil
+        if refocus { focusEditor() }
+    }
+}
+
+// MARK: View
+
+struct PaletteView: View {
+    @Bindable var model: PaletteModel
+    let theme: ThemeColors
+    let onClose: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TextField(model.placeholder, text: $model.query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 15))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .focused($focused)
+                .onSubmit { model.commit() }
+                .onKeyPress(.downArrow) { model.move(1); return .handled }
+                .onKeyPress(.upArrow) { model.move(-1); return .handled }
+                .onKeyPress(.escape) { onClose(); return .handled }
+                .onKeyPress(keys: [KeyEquivalent("n"), KeyEquivalent("p")], phases: .down) { press in
+                    guard press.modifiers.contains(.control) else { return .ignored }
+                    model.move(press.key == KeyEquivalent("n") ? 1 : -1)
+                    return .handled
+                }
+            if !model.results.isEmpty {
+                Divider()
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(model.results.enumerated()), id: \.element.id) { i, r in
+                                PaletteRow(item: r, isSelected: i == model.selected)
+                                    .id(i)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { model.selected = i; model.commit() }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .frame(maxHeight: 380)
+                    .onChange(of: model.selected) { _, s in proxy.scrollTo(s) }
+                }
+            }
+        }
+        .frame(width: 640)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14))
+        .shadow(color: .black.opacity(0.25), radius: 20, y: 8)
+        .onAppear { focused = true }
+        .onChange(of: model.focusSerial) { _, _ in focused = true }
+    }
+}
+
+private struct PaletteRow: View {
+    let item: RankedItem
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                highlighted(item.item.title, item.matched)
+                    .font(.system(size: 13))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !item.item.subtitle.isEmpty {
+                    Text(item.item.subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if !item.item.detail.isEmpty {
+                Text(item.item.detail).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(isSelected ? Color.accentColor.opacity(0.28) : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .padding(.horizontal, 6)
+    }
+
+    private func highlighted(_ s: String, _ idx: [Int]) -> Text {
+        guard !idx.isEmpty else { return Text(s) }
+        let set = Set(idx)
+        var attr = AttributedString()
+        for (i, ch) in s.enumerated() {
+            var piece = AttributedString(String(ch))
+            if set.contains(i) { piece.font = .system(size: 13, weight: .bold); piece.foregroundColor = .accentColor }
+            attr += piece
+        }
+        return Text(attr)
+    }
+}

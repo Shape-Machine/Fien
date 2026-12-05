@@ -1,0 +1,92 @@
+import AppKit
+import SwiftUI
+import FienSettings
+
+struct EditorPane: View {
+    let model: PreferencesModel
+
+    @State private var fonts: [FontChoice] = []
+
+    struct FontChoice: Hashable {
+        let postScriptName: String
+        let displayName: String
+    }
+
+    var body: some View {
+        let store = model.settings
+        let s = store.settings
+        VStack(spacing: 0) {
+            PaneHeader(title: "Editor", subtitle: "Defaults for all files. Per-language overrides live in settings.json.")
+            Form {
+                Section("Font") {
+                    Picker("Font", selection: fontSelection) {
+                        Text("System (SF Mono)").tag("")
+                        if !s.fontFamily.isEmpty, !fonts.contains(where: { $0.postScriptName == s.fontFamily }) {
+                            Text(s.fontFamily).tag(s.fontFamily)
+                        }
+                        Divider()
+                        ForEach(fonts, id: \.postScriptName) { f in
+                            Text(f.displayName).tag(f.postScriptName)
+                        }
+                    }
+                    NumberRow(title: "Font size", value: store.binding(\.fontSize), range: 6...72, step: 0.5, fractionDigits: 1)
+                    NumberRow(title: "Line height", value: store.binding(\.lineHeight), range: 1...3, step: 0.05, fractionDigits: 2)
+                    Toggle("Font ligatures", isOn: store.binding(\.fontLigatures))
+                }
+                Section("Indentation & Wrapping") {
+                    IntRow(title: "Tab size", value: store.binding(\.tabSize), range: 1...16)
+                    Toggle("Insert spaces", isOn: store.binding(\.insertSpaces))
+                    Toggle("Detect indentation from file contents", isOn: store.binding(\.detectIndentation))
+                    Picker("Word wrap", selection: store.binding(\.wordWrap)) {
+                        Text("Off").tag(WordWrap.off)
+                        Text("On").tag(WordWrap.on)
+                    }
+                    CommitTextField(title: "Rulers", value: s.rulers.map(String.init).joined(separator: ", "),
+                                    prompt: "e.g. 80, 120") { store.update(\.rulers, ListText.ints($0)) }
+                }
+                Section("Display") {
+                    Picker("Render whitespace", selection: store.binding(\.renderWhitespace)) {
+                        Text("None").tag(RenderWhitespace.none)
+                        Text("In selection").tag(RenderWhitespace.selection)
+                        Text("All").tag(RenderWhitespace.all)
+                    }
+                    Toggle("Show indent guides", isOn: store.binding(\.showIndentGuides))
+                    Toggle("Show line numbers", isOn: store.binding(\.showLineNumbers))
+                    Toggle("Highlight current line", isOn: store.binding(\.highlightCurrentLine))
+                    Toggle("Blinking cursor", isOn: store.binding(\.cursorBlink))
+                    Toggle("Scroll past end of file", isOn: store.binding(\.scrollPastEnd))
+                }
+                Section("Editing") {
+                    Toggle("Auto-close brackets and quotes", isOn: store.binding(\.autoCloseBrackets))
+                    Toggle("Auto-indent new lines", isOn: store.binding(\.autoIndent))
+                    Toggle("Trim trailing whitespace on save", isOn: store.binding(\.trimTrailingWhitespaceOnSave))
+                    Toggle("Ensure newline at end of file on save", isOn: store.binding(\.ensureNewlineAtEOF))
+                }
+                Section("Assistance") {
+                    Toggle("Show completions while typing", isOn: store.binding(\.completionAutoTrigger))
+                    Toggle("Suggest words from open documents", isOn: store.binding(\.wordCompletion))
+                    Toggle("Spell check prose and comments", isOn: store.binding(\.spellCheck))
+                    Toggle("Show git changes in gutter", isOn: store.binding(\.gitGutter))
+                }
+            }
+            .formStyle(.grouped)
+        }
+        .onAppear { if fonts.isEmpty { fonts = Self.fixedPitchFonts() } }
+    }
+
+    private var fontSelection: Binding<String> {
+        let store = model.settings
+        return Binding(get: { store.settings.fontFamily }, set: { store.update(\.fontFamily, $0) })
+    }
+
+    static func fixedPitchFonts() -> [FontChoice] {
+        let names = NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? []
+        var seen = Set<String>()
+        var out: [FontChoice] = []
+        for name in names where !name.hasPrefix(".") && seen.insert(name).inserted {
+            let display = NSFont(name: name, size: 12)?.displayName ?? name
+            out.append(FontChoice(postScriptName: name, displayName: display))
+        }
+        return out.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
+    }
+}

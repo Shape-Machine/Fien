@@ -1,0 +1,367 @@
+import AppKit
+import SwiftUI
+import FienGit
+import FienWorkspace
+
+// MARK: Sidebar
+
+struct SidebarView: View {
+    let controller: WorkspaceWindowController
+    @State private var selection: URL?
+    @State private var renaming: URL?
+    @State private var renameText = ""
+    @FocusState private var listFocused: Bool
+
+    var body: some View {
+        let ws = controller.workspace
+        Group {
+            if !ws.folders.isEmpty {
+                List(selection: $selection) {
+                    ForEach(ws.folders) { folder in
+                        let tree = folder.tree
+                        let _ = tree.generation
+                        Section {
+                            if tree.root.children?.isEmpty == true {
+                                Text("Empty folder").foregroundStyle(.tertiary).font(.callout)
+                            }
+                            ForEach(tree.visibleRows(), id: \.node.id) { row in
+                                FileRow(node: row.node, depth: row.depth, tree: tree,
+                                        isRenaming: renaming == row.node.url, renameText: $renameText,
+                                        commitRename: { commitRename(row.node, tree) })
+                                    .tag(row.node.url)
+                                    .contextMenu { menu(for: row.node, tree: tree) }
+                            }
+                        } header: {
+                            folderHeader(folder, ws: ws)
+                        }
+                    }
+                }
+                .listStyle(.sidebar)
+                .scrollContentBackground(.hidden)
+                .focused($listFocused)
+                .onChange(of: selection) { _, url in
+                    guard let url, let (node, tree) = find(url) else { return }
+                    if node.isDirectory { tree.toggle(node) } else { controller.openFile(url) }
+                }
+                .onKeyPress(.return) {
+                    guard let s = selection, let (n, _) = find(s) else { return .ignored }
+                    renaming = n.url
+                    renameText = n.name
+                    return .handled
+                }
+                .onChange(of: controller.ui.focusSidebarRequest) { _, _ in listFocused = true }
+                .dropDestination(for: URL.self) { urls, _ in addFolders(urls) }
+            } else {
+                VStack(spacing: 12) {
+                    Image(systemName: "folder").font(.system(size: 30, weight: .light)).foregroundStyle(.secondary)
+                    Text("No Folder Open").foregroundStyle(.secondary)
+                    Button("Open Folder…") { controller.app.commands.run("open_folder", window: controller) }
+                        .buttonStyle(.glass)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .dropDestination(for: URL.self) { urls, _ in addFolders(urls) }
+            }
+        }
+    }
+
+    private func folderHeader(_ folder: ProjectFolder, ws: Workspace) -> some View {
+        HStack(spacing: 4) {
+            Text(folder.name)
+            if let branch = folder.git.branch {
+                Text(branch).foregroundStyle(.tertiary).fontWeight(.regular)
+            }
+        }
+        .help(folder.url.path)
+        .contextMenu {
+            Button("Add Folder to Project…") { controller.app.commands.run("add_folder", window: controller) }
+            Button("Remove Folder from Project") {
+                ws.removeFolder(folder)
+                controller.updateTitle()
+            }
+            Divider()
+            Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.url]) }
+            Button("Find in Folder…") {
+                controller.projectSearch.includeGlobs = ""
+                controller.showProjectSearch()
+            }
+            Button("Collapse All") { folder.tree.collapseAll() }
+        }
+    }
+
+    /// Adds dropped directories to the project (files are opened instead).
+    private func addFolders(_ urls: [URL]) -> Bool {
+        var handled = false
+        for u in urls where u.isFileURL {
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: u.path, isDirectory: &isDir) else { continue }
+            if isDir.boolValue { controller.addFolder(u) } else { controller.openFile(u) }
+            handled = true
+        }
+        return handled
+    }
+
+    private func find(_ url: URL) -> (FileNode, FileTree)? {
+        for f in controller.workspace.folders {
+            if let n = f.tree.visibleRows().first(where: { $0.node.url == url })?.node { return (n, f.tree) }
+        }
+        return nil
+    }
+
+    private func commitRename(_ node: FileNode, _ tree: FileTree) {
+        defer { renaming = nil }
+        let name = renameText.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, name != node.name else { return }
+        do {
+            let dest = try tree.rename(node, to: name)
+            if let d = controller.workspace.document(for: node.url) { d.rename(to: dest) }
+        } catch { controller.app.alert("Couldn’t rename", error.localizedDescription) }
+    }
+
+    @ViewBuilder
+    private func menu(for node: FileNode, tree: FileTree) -> some View {
+        let dir = node.isDirectory ? node : (node.parent ?? tree.root)
+        Button("New File…") { prompt("New File", "File name:") { name in
+            do { let u = try tree.createFile(named: name, in: dir); tree.expand(dir); controller.openFile(u) }
+            catch { controller.app.alert("Couldn’t create file", error.localizedDescription) }
+        } }
+        Button("New Folder…") { prompt("New Folder", "Folder name:") { name in
+            do { _ = try tree.createFolder(named: name, in: dir); tree.expand(dir) }
+            catch { controller.app.alert("Couldn’t create folder", error.localizedDescription) }
+        } }
+        Divider()
+        Button("Rename…") { renaming = node.url; renameText = node.name }
+        Button("Move to Trash") {
+            do { try tree.trash(node) } catch { controller.app.alert("Couldn’t move to Trash", error.localizedDescription) }
+        }
+        Divider()
+        Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
+        Button("Copy Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(node.url.path, forType: .string)
+        }
+        Button("Copy Relative Path") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(node.relativePath, forType: .string)
+        }
+        Divider()
+        Button("Find in Folder…") {
+            controller.projectSearch.includeGlobs = node.isDirectory ? node.relativePath + "/**" : node.relativePath
+            controller.showProjectSearch()
+        }
+        Button("Open in Terminal") {
+            controller.newTerminal()
+            let path = (node.isDirectory ? node.url : node.url.deletingLastPathComponent()).path
+            controller.terminals.last?.send("cd \(shellQuote(path))\n")
+        }
+    }
+
+    private func prompt(_ title: String, _ text: String, _ done: (String) -> Void) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = text
+        let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        a.accessoryView = f
+        a.addButton(withTitle: "Create")
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = f
+        if a.runModal() == .alertFirstButtonReturn, !f.stringValue.isEmpty { done(f.stringValue) }
+    }
+}
+
+func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
+
+private struct FileRow: View {
+    let node: FileNode
+    let depth: Int
+    let tree: FileTree
+    let isRenaming: Bool
+    @Binding var renameText: String
+    let commitRename: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if node.isDirectory {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .rotationEffect(.degrees(node.isExpanded ? 90 : 0))
+                    .frame(width: 12)
+                    .contentShape(Rectangle())
+                    .onTapGesture { tree.toggle(node) }
+            } else {
+                Spacer().frame(width: 12)
+            }
+            Image(systemName: node.isDirectory ? (node.isExpanded ? "folder.fill" : "folder") : icon(for: node.name))
+                .font(.system(size: 12))
+                .foregroundStyle(node.isDirectory ? Color.accentColor : .secondary)
+                .frame(width: 16)
+            if isRenaming {
+                TextField("", text: $renameText).onSubmit(commitRename).textFieldStyle(.roundedBorder)
+            } else {
+                Text(node.name)
+                    .lineLimit(1)
+                    .foregroundStyle(color)
+                    .opacity(node.isIgnored ? 0.5 : 1)
+            }
+            Spacer(minLength: 0)
+            if let s = node.gitStatus, !node.isDirectory {
+                Text(badge(s)).font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(color)
+            }
+        }
+        .padding(.leading, CGFloat(depth) * 12)
+    }
+
+    private var color: Color {
+        switch node.gitStatus {
+        case .modified?, .renamed?: .orange
+        case .added?, .untracked?: .green
+        case .deleted?: .red
+        case .conflicted?: .pink
+        default: .primary
+        }
+    }
+
+    private func badge(_ s: GitFileStatus) -> String {
+        switch s {
+        case .modified: "M"
+        case .added: "A"
+        case .deleted: "D"
+        case .renamed: "R"
+        case .untracked: "U"
+        case .conflicted: "!"
+        case .ignored: ""
+        }
+    }
+
+    private func icon(for name: String) -> String {
+        switch (name as NSString).pathExtension.lowercased() {
+        case "swift": "swift"
+        case "md", "markdown", "txt": "doc.plaintext"
+        case "json", "yaml", "yml", "toml", "plist": "curlybraces"
+        case "png", "jpg", "jpeg", "gif", "svg", "webp": "photo"
+        case "sh", "zsh", "bash": "terminal"
+        default: "doc.text"
+        }
+    }
+}
+
+extension View {
+    /// Lets this region drag the window and zoom it on double-click, like a title bar.
+    func windowDraggable() -> some View {
+        self.gesture(WindowDragGesture())
+            .onTapGesture(count: 2) { NSApp.keyWindow?.performZoom(nil) }
+    }
+}
+
+// MARK: Status bar
+
+/// Status that takes no vertical space: a small capsule floating at the editor's bottom-right.
+/// It shows the caret position and language, plus problems and messages when there are any.
+/// It fades almost away while you type and expands to the full status (branch, indentation,
+/// encoding, line endings, language server) when the pointer is over it.
+struct FloatingStatus: View {
+    let controller: WorkspaceWindowController
+    let colors: ThemeColors
+    @State private var hovering = false
+    @State private var typing = false
+    @State private var typingTask: Task<Void, Never>?
+
+    var body: some View {
+        let ws = controller.workspace
+        let _ = controller.ui.selectionRevision
+        let doc = ws.activeDocument.flatMap { $0.kind == .text ? $0 : nil }
+        let editor = doc == nil ? nil : (controller.activeEditorView?.editor ?? doc?.editor)
+        let message = controller.ui.chordHint ?? ws.statusMessage
+        let problems = ws.lsp.errorCount + ws.lsp.warningCount
+        if doc != nil || message != nil || ws.lsp.progressText != nil {
+            HStack(spacing: 12) {
+                if problems > 0 {
+                    item({ controller.togglePanel(.problems) }) {
+                        HStack(spacing: 3) {
+                            if ws.lsp.errorCount > 0 {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(.red.opacity(0.85))
+                                Text("\(ws.lsp.errorCount)")
+                            }
+                            if ws.lsp.warningCount > 0 {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange.opacity(0.85))
+                                Text("\(ws.lsp.warningCount)")
+                            }
+                        }
+                    }
+                }
+                if let message {
+                    Text(message).lineLimit(1).frame(maxWidth: 320)
+                        .onTapGesture { ws.statusMessage = nil }
+                } else if let p = ws.lsp.progressText {
+                    HStack(spacing: 4) { ProgressView().controlSize(.mini); Text(p).lineLimit(1).frame(maxWidth: 220) }
+                }
+                if hovering {
+                    if let branch = ws.folder(containing: doc?.url ?? URL(fileURLWithPath: "/"))?.git.branch ?? ws.git.branch {
+                        Label(branch, systemImage: "arrow.triangle.branch")
+                    }
+                    if let d = doc, let status = ws.lsp.statusByLanguage[d.language.id] {
+                        item({ controller.app.showPreferences(tab: .languageServers) }) {
+                            Label(status, systemImage: "bolt.horizontal.circle")
+                        }
+                    }
+                }
+                if let e = editor {
+                    let sel = e.selections
+                    let head = sel.primary.head
+                    let line = e.buffer.line(at: head)
+                    let col = TextUnicode.displayColumn(ofByte: head - e.buffer.lineStart(line), in: e.buffer.lineBytes(line), tabSize: e.config.tabSize) + 1
+                    item({ controller.showPalette(.line) }) {
+                        if sel.count > 1 {
+                            Text("\(sel.count) selections")
+                        } else if !sel.primary.isEmpty {
+                            Text("\(line + 1):\(col) (\(sel.primary.range.count) sel)")
+                        } else {
+                            Text("\(line + 1):\(col)")
+                        }
+                    }
+                    if hovering {
+                        item({ controller.showPalette(.indentation) }) {
+                            Text(e.config.insertSpaces ? "Spaces: \(e.config.tabSize)" : "Tabs: \(e.config.tabSize)")
+                        }
+                    }
+                }
+                if let d = doc {
+                    if hovering {
+                        item({ controller.showPalette(.encodings) }) { Text(d.encoding.displayName) }
+                        item({ controller.showPalette(.lineEndings) }) { Text(d.lineEnding.displayName) }
+                    }
+                    item({ controller.showPalette(.languages) }) { Text(d.language.name) }
+                    if d.isMapped { Text("Large File").foregroundStyle(.orange) }
+                }
+            }
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundStyle(colors.secondary)
+            .fixedSize()
+            .padding(.horizontal, 12)
+            .frame(height: 24)
+            .glassEffect(.regular, in: Capsule())
+            .opacity(hovering ? 1 : (typing ? 0.08 : 0.8))
+            .animation(.easeOut(duration: 0.18), value: hovering)
+            .animation(.easeInOut(duration: typing ? 0.12 : 0.6), value: typing)
+            .onHover { hovering = $0 }
+            .onChange(of: doc?.revision) { _, _ in noteTyping() }
+        }
+    }
+
+    private func item<L: View>(_ action: @escaping () -> Void, @ViewBuilder label: () -> L) -> some View {
+        Button(action: action, label: label).buttonStyle(.plain)
+    }
+
+    /// Fades the capsule while the user types, so it never sits on top of text being written.
+    private func noteTyping() {
+        typing = true
+        typingTask?.cancel()
+        typingTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            typing = false
+        }
+    }
+}
+
+import FienEditor
