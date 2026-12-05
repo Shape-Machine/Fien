@@ -189,7 +189,8 @@ struct GroupView: View {
         // Tabs at the bottom or right leave nothing at the top-left: add a slim strip for the traffic lights.
         let titleStrip = ownsCorner && (placement == .bottom || placement == .right)
         let columnWidth = TabColumn.width(for: group.tabs, manual: manualTabColumnWidth)
-        // Dragging the divider fixes the width; double-clicking it returns to automatic.
+        // Dragging the divider sets the width until the tabs change (opened, closed, renamed);
+        // then the column fits its titles again. Double-clicking the divider also returns to automatic.
         let columnBinding = Binding<Double>(get: { Double(columnWidth) }, set: { manualTabColumnWidth = $0 })
 
         Group {
@@ -247,6 +248,9 @@ struct GroupView: View {
                 }
             }
             return true
+        }
+        .onChange(of: group.tabs.map(\.displayName)) { _, _ in
+            if manualTabColumnWidth > 0 { manualTabColumnWidth = 0 }
         }
     }
 

@@ -150,7 +150,6 @@ public final class AppController: NSObject, NSApplicationDelegate {
         let ws = Workspace(rootURL: root, settingsStore: settings)
         let wc = WorkspaceWindowController(workspace: ws, app: self)
         register(wc)
-        if root == nil { _ = ws.newUntitled() }
         wc.showWindow(nil)
         if let r = root { noteRecent(folder: r) }
         return wc
@@ -274,7 +273,6 @@ public final class AppController: NSObject, NSApplicationDelegate {
         for w in state.windows {
             let ws = sessions.restore(w, settingsStore: settings)
             if ws.allDocuments.isEmpty && ws.rootURL == nil { continue }
-            if ws.allDocuments.isEmpty { _ = ws.newUntitled() }
             let wc = WorkspaceWindowController(workspace: ws, app: self)
             wc.sidebarVisibleInitial = w.sidebarVisible ?? true
             if let f = w.frame { wc.window?.setFrame(from: f) }

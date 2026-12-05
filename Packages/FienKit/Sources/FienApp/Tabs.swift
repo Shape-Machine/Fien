@@ -226,7 +226,7 @@ enum TabColumn {
     static let manualRange: ClosedRange<Double> = 100...420
 
     /// Row chrome around the title: paddings, close button, list insets, accent bar.
-    private static let chrome: CGFloat = 10 + 6 + 6 + 16 + 12 + 8
+    private static let chrome: CGFloat = 10 + 6 + 6 + 16 + 12 + 8 + 14   // + slack so short titles never truncate
 
     static func autoWidth(for tabs: [Document]) -> CGFloat {
         let titleFont = NSFont.systemFont(ofSize: 12, weight: .medium)
@@ -234,7 +234,7 @@ enum TabColumn {
         var widest: CGFloat = 0
         for d in tabs {
             var w = (d.displayName as NSString).size(withAttributes: [.font: titleFont]).width
-            if d.kind != .text { w += 18 }
+            if d.kind != .text { w += 22 }
             if (names[d.displayName]?.count ?? 0) > 1, let parent = d.url?.deletingLastPathComponent().lastPathComponent {
                 w = max(w, (parent as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10)]).width)
             }

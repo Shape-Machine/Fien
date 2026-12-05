@@ -154,10 +154,6 @@ extension WorkspaceWindowController {
         pruneEditorViews()
         activeEditorChanged()
         checkWaiters()
-        if workspace.groups.allSatisfy({ $0.tabs.isEmpty }) && workspace.rootURL == nil {
-            // Keep the window useful: an empty untitled tab, like Sublime.
-            _ = workspace.newUntitled()
-        }
         focusEditor()
     }
 

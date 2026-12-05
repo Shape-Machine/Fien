@@ -57,23 +57,39 @@ struct PanelContainer: View {
 
 struct TerminalHost: NSViewRepresentable {
     let session: TerminalSession
-    func makeNSView(context: Context) -> NSView {
-        let c = NSView()
-        session.view.frame = c.bounds
-        session.view.autoresizingMask = [.width, .height]
-        c.addSubview(session.view)
+    func makeNSView(context: Context) -> TerminalContainer {
+        let c = TerminalContainer()
+        c.terminal = session.view
         return c
     }
-    func updateNSView(_ nsView: NSView, context: Context) {
-        if session.view.superview !== nsView {
-            session.view.removeFromSuperview()
-            session.view.frame = nsView.bounds
-            nsView.addSubview(session.view)
+    func updateNSView(_ nsView: TerminalContainer, context: Context) {
+        if nsView.terminal !== session.view { nsView.terminal = session.view }
+    }
+    static func dismantleNSView(_ nsView: TerminalContainer, coordinator: ()) {
+        nsView.terminal = nil
+    }
+}
+
+/// Holds a terminal view and keeps it out from under the transparent title bar, like the editor's text.
+final class TerminalContainer: NSView {
+    static let gap: CGFloat = 6
+    weak var terminal: NSView? {
+        didSet {
+            if oldValue !== terminal, oldValue?.superview === self { oldValue?.removeFromSuperview() }
+            if let t = terminal, t.superview !== self { t.removeFromSuperview(); addSubview(t) }
+            needsLayout = true
         }
     }
-    static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
-        nsView.subviews.forEach { $0.removeFromSuperview() }
+    override func layout() {
+        super.layout()
+        var top = Self.gap
+        if let w = window {
+            let inWindow = convert(bounds, to: nil)
+            top += max(0, inWindow.maxY - w.contentLayoutRect.maxY)
+        }
+        terminal?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - top))
     }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); needsLayout = true }
 }
 
 struct ProblemsPanel: View {
