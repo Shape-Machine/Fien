@@ -1,5 +1,7 @@
 # App icon concepts
 
+**Chosen: C (lines).** The shipping icon is `App/AppIcon.icon` (Icon Composer document: the lines are separate glass layers over a GitHub Dark gradient, so macOS 26 renders default, dark, clear and tinted variants). Preview a rendition with `ictool App/AppIcon.icon --export-image --output-file out.png --platform macOS --rendition ClearDark --width 512 --height 512 --scale 1` (ictool is inside Xcode’s Icon Composer.app).
+
 Three minimalist directions on the macOS icon grid (824 pt body on a 1024 canvas), in the
 bundled GitHub Dark palette (`#0d1117`–`#1c2330`) with one GitHub-blue accent (`#2f81f7`).
 
