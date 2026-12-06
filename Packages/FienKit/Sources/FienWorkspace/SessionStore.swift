@@ -35,6 +35,8 @@ public struct SessionState: Codable, Sendable {
         public var panelVisible: Bool?
         /// Project folders after the primary `rootPath` (absent in older sessions).
         public var extraRootPaths: [String]?
+        /// Project folders collapsed under their sidebar header (absent in older sessions).
+        public var collapsedFolders: [String]?
         /// Folds of files closed in this window (absent in older sessions).
         public var foldMemory: [String: RememberedFolds]?
         /// `foldMemory` paths, least recently closed first (absent in older sessions).
@@ -128,6 +130,7 @@ public final class SessionStore {
         return SessionState.Window(id: ws.id, rootPath: ws.rootURL?.path, groups: groups, activeGroup: ws.activeGroupIndex,
                                    splitAxis: ws.splitAxis, layout: SavedSplitNode(ws.layout, ids: ws.groups.map(\.id)), frame: frame, sidebarVisible: sidebarVisible, panelVisible: panelVisible,
                                    extraRootPaths: ws.folders.count > 1 ? ws.folders.dropFirst().map(\.url.path) : nil,
+                                   collapsedFolders: ws.collapsedFolderPaths.isEmpty ? nil : ws.collapsedFolderPaths,
                                    foldMemory: ws.foldMemory.isEmpty ? nil : ws.foldMemory,
                                    foldMemoryOrder: ws.foldMemory.isEmpty ? nil : ws.foldMemoryOrder)
     }
@@ -140,6 +143,7 @@ public final class SessionStore {
         for p in w.extraRootPaths ?? [] where FileManager.default.fileExists(atPath: p) {
             ws.addFolder(URL(fileURLWithPath: p, isDirectory: true))
         }
+        ws.restoreCollapsedFolders(w.collapsedFolders ?? [])
         ws.groups = []
         ws.splitAxis = w.splitAxis
         ws.restoreFoldMemory(w.foldMemory ?? [:], order: w.foldMemoryOrder)

@@ -28,18 +28,21 @@ struct SidebarView: View {
                     ForEach(ws.folders) { folder in
                         let tree = folder.tree
                         let _ = tree.generation
+                        let collapsible = ws.foldersAreCollapsible
+                        let showsTree = ws.showsTree(of: folder)
                         Section {
-                            folderHeader(folder, ws: ws)
+                            folderHeader(folder, ws: ws, collapsible: collapsible)
                                 .foregroundStyle(.secondary)
                                 .frame(height: rowHeight)
                                 .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 8))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
-                                .selectionDisabled()
-                            if tree.root.children?.isEmpty == true {
+                                .tag(folder.url)
+                                .selectionDisabled(!collapsible)
+                            if showsTree, tree.root.children?.isEmpty == true {
                                 Text("Empty folder").foregroundStyle(.tertiary).font(.ui(12)).listRowSeparator(.hidden)
                             }
-                            ForEach(tree.visibleRows(), id: \.node.id) { row in
+                            ForEach(showsTree ? tree.visibleRows() : [], id: \.node.id) { row in
                                 FileRow(node: row.node, depth: row.depth, tree: tree,
                                         isRenaming: renaming == row.node.url, renameText: $renameText,
                                         commitRename: { commitRename(row.node, tree) })
@@ -59,28 +62,50 @@ struct SidebarView: View {
                 .font(.ui(13))
                 .scrollContentBackground(.hidden)
                 .focused($listFocused)
-                .onChange(of: selection) { _, url in
+                .onChange(of: selection) { old, url in
                     // A click opens files and toggles folders. Keyboard moves (↑/↓) only select.
-                    guard Self.isMouseEvent(NSApp.currentEvent), let url, let (node, tree) = find(url) else { return }
+                    let event = NSApp.currentEvent
+                    let isClick = Self.isMouseEvent(event, in: controller.window)
+                    // The list selects its first row by itself when it gets focus; don't leave a
+                    // folder header highlighted for that.
+                    if let url, header(url) != nil, !isClick, event?.type != .keyDown {
+                        selection = old
+                        return
+                    }
+                    guard isClick, let url else { return }
+                    if let folder = header(url) { ws.setFolder(folder, collapsed: !folder.isCollapsed); return }
+                    guard let (node, tree) = find(url) else { return }
                     if node.isDirectory { tree.toggle(node) } else { controller.openFile(url) }
                 }
                 .onKeyPress(.rightArrow) {
                     // → expands a folder; on an expanded folder it moves to the first child.
-                    guard let s = selection, let (n, tree) = find(s), n.isDirectory else { return .ignored }
+                    guard let s = selection else { return .ignored }
+                    if let folder = header(s) {
+                        if folder.isCollapsed { ws.setFolder(folder, collapsed: false) }
+                        else if let first = folder.tree.visibleRows().first { selection = first.node.url }
+                        return .handled
+                    }
+                    guard let (n, tree) = find(s), n.isDirectory else { return .ignored }
                     if !n.isExpanded { tree.expand(n) }
                     else if let first = n.children?.first { selection = first.url }
                     return .handled
                 }
                 .onKeyPress(.leftArrow) {
-                    // ← collapses a folder; otherwise it moves to the parent folder.
-                    guard let s = selection, let (n, tree) = find(s) else { return .ignored }
+                    // ← collapses a folder; otherwise it moves to the parent folder (or the
+                    // project folder's header, when headers can collapse).
+                    guard let s = selection else { return .ignored }
+                    if let folder = header(s) { ws.setFolder(folder, collapsed: true); return .handled }
+                    guard let (n, tree) = find(s) else { return .ignored }
                     if n.isDirectory && n.isExpanded { tree.toggle(n) }
                     else if let parent = n.parent, parent !== tree.root { selection = parent.url }
+                    else if ws.foldersAreCollapsible { selection = tree.root.url }
                     return .handled
                 }
                 .onKeyPress(.return) {
                     // Return opens the file or toggles the folder.
-                    guard let s = selection, let (n, tree) = find(s) else { return .ignored }
+                    guard let s = selection else { return .ignored }
+                    if let folder = header(s) { ws.setFolder(folder, collapsed: !folder.isCollapsed); return .handled }
+                    guard let (n, tree) = find(s) else { return .ignored }
                     if n.isDirectory { tree.toggle(n) } else { controller.openFile(n.url) }
                     return .handled
                 }
@@ -106,8 +131,14 @@ struct SidebarView: View {
         }
     }
 
-    private func folderHeader(_ folder: ProjectFolder, ws: Workspace) -> some View {
+    private func folderHeader(_ folder: ProjectFolder, ws: Workspace, collapsible: Bool) -> some View {
         HStack(spacing: 4) {
+            if collapsible {
+                Image(systemName: "chevron.right")
+                    .font(.ui(9, weight: .semibold))
+                    .rotationEffect(.degrees(folder.isCollapsed ? 0 : 90))
+                    .frame(width: 12)
+            }
             Text(folder.name).font(.ui(11, weight: .semibold))
             if let branch = folder.git.branch {
                 Text(branch).foregroundStyle(.tertiary).font(.ui(11))
@@ -127,7 +158,21 @@ struct SidebarView: View {
                 controller.showProjectSearch()
             }
             Button("Collapse All") { folder.tree.collapseAll() }
+            if collapsible {
+                Divider()
+                Button("Collapse All Project Folders") { for f in ws.folders { ws.setFolder(f, collapsed: true) } }
+                Button("Expand All Project Folders") { for f in ws.folders { ws.setFolder(f, collapsed: false) } }
+            }
         }
+        .accessibilityAddTraits(collapsible ? .isButton : [])
+        .accessibilityValue(collapsible ? (folder.isCollapsed ? "collapsed" : "expanded") : "")
+    }
+
+    /// The project folder whose header has this selection tag (folder roots are never file rows).
+    private func header(_ url: URL) -> ProjectFolder? {
+        let ws = controller.workspace
+        guard ws.foldersAreCollapsible else { return nil }
+        return ws.folders.first { $0.url == url }
     }
 
     /// Adds dropped directories to the project (files are opened instead).
@@ -142,13 +187,17 @@ struct SidebarView: View {
         return handled
     }
 
-    static func isMouseEvent(_ e: NSEvent?) -> Bool {
-        guard let t = e?.type else { return false }
-        return t == .leftMouseDown || t == .leftMouseUp
+    /// Whether `e` is a click that just happened in `window`. `NSApp.currentEvent` keeps the last
+    /// event, so without the age and window checks a selection the list makes by itself (on focus)
+    /// would count as a click from long ago.
+    static func isMouseEvent(_ e: NSEvent?, in window: NSWindow?) -> Bool {
+        guard let e, e.type == .leftMouseDown || e.type == .leftMouseUp else { return false }
+        if let window, let w = e.window, w !== window { return false }
+        return ProcessInfo.processInfo.systemUptime - e.timestamp < 1
     }
 
     private func find(_ url: URL) -> (FileNode, FileTree)? {
-        for f in controller.workspace.folders {
+        for f in controller.workspace.folders where controller.workspace.showsTree(of: f) {
             if let n = f.tree.visibleRows().first(where: { $0.node.url == url })?.node { return (n, f.tree) }
         }
         return nil

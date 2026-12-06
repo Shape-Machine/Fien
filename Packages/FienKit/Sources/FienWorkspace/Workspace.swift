@@ -58,6 +58,9 @@ public final class ProjectFolder: Identifiable {
     public let url: URL
     public let tree: FileTree
     public let git: GitCoordinator
+    /// The folder's tree is hidden under its sidebar header (only when the project has several
+    /// folders; see `Workspace.showsTree(of:)`).
+    public var isCollapsed = false
 
     init(url: URL, tree: FileTree, git: GitCoordinator) {
         self.url = url
@@ -178,10 +181,34 @@ public final class Workspace: Identifiable {
             let rest = folders
             folders = []
             addFolder(url)
+            folders.first?.isCollapsed = next.isCollapsed
             folders.append(contentsOf: rest)
         }
         syncLSPFolders()
         rebuildFileIndex()
+    }
+
+    /// Folder headers can collapse only when there is more than one folder: collapsing the only
+    /// folder would leave an empty sidebar.
+    public var foldersAreCollapsible: Bool { folders.count > 1 }
+
+    /// Whether the sidebar shows `folder`'s tree under its header.
+    public func showsTree(of folder: ProjectFolder) -> Bool {
+        !(foldersAreCollapsible && folder.isCollapsed)
+    }
+
+    /// Collapses or expands a folder's tree under its header (no-op with a single folder).
+    public func setFolder(_ folder: ProjectFolder, collapsed: Bool) {
+        guard foldersAreCollapsible || !collapsed else { return }
+        folder.isCollapsed = collapsed
+    }
+
+    /// Paths of collapsed folders (saved with the session).
+    public var collapsedFolderPaths: [String] { folders.filter(\.isCollapsed).map(\.url.path) }
+
+    public func restoreCollapsedFolders(_ paths: [String]) {
+        let set = Set(paths.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        for f in folders { f.isCollapsed = set.contains(f.url.standardizedFileURL.path) }
     }
 
     /// The project folder that contains `url`, if any (the most specific one when folders nest).

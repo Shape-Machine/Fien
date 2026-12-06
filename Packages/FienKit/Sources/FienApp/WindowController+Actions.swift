@@ -308,9 +308,10 @@ extension WorkspaceWindowController {
     // MARK: Sidebar
 
     func revealActiveInSidebar() {
-        guard let u = workspace.activeDocument?.url, let tree = workspace.folder(containing: u)?.tree else { return }
+        guard let u = workspace.activeDocument?.url, let folder = workspace.folder(containing: u) else { return }
         ui.sidebarVisible = true
-        tree.reveal(u)
+        workspace.setFolder(folder, collapsed: false)
+        folder.tree.reveal(u)
     }
 
     /// Adds a folder to this window's project (or makes it the project folder if none is open).
