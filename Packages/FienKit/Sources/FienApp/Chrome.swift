@@ -60,19 +60,26 @@ struct SidebarView: View {
                         // Folders after the first get a divider and some space above their header.
                         let gap: CGFloat = collapsible && index > 0 ? 10 : 0
                         Section {
+                            if gap > 0 {
+                                // Its own untagged row, so selecting the header below doesn't highlight it.
+                                Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 1)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: gap)
+                                    .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 8))
+                                    .listRowSeparator(.hidden)
+                                    .listRowBackground(Color.clear)
+                                    .selectionDisabled()
+                                    .accessibilityHidden(true)
+                            }
                             folderHeader(folder, ws: ws, collapsible: collapsible)
                                 .frame(height: max(rowHeight, 24))
-                                .padding(.top, gap)
-                                .overlay(alignment: .top) {
-                                    if gap > 0 { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 1).padding(.top, 2) }
-                                }
                                 .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 8))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
                                 .tag(folder.url)
                                 .selectionDisabled(!collapsible)
                             if showsTree, tree.root.children?.isEmpty == true {
-                                Text("Empty folder").foregroundStyle(.tertiary).font(.ui(12)).listRowSeparator(.hidden)
+                                Text("Empty folder").foregroundStyle(.tertiary).font(.ui(12)).frame(height: rowHeight).listRowSeparator(.hidden)
                             }
                             ForEach(showsTree ? tree.visibleRows() : [], id: \.node.id) { row in
                                 FileRow(node: row.node, depth: row.depth, tree: tree,
@@ -90,7 +97,7 @@ struct SidebarView: View {
                     }
                 }
                 .listStyle(.plain)
-                .environment(\.defaultMinListRowHeight, rowHeight)
+                .environment(\.defaultMinListRowHeight, 1)
                 .font(.ui(13))
                 .scrollContentBackground(.hidden)
                 .focused($listFocused)
