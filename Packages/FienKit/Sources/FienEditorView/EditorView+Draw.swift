@@ -356,24 +356,39 @@ extension EditorView {
         }
     }
 
+    /// The `⋯` placeholder drawn after a folded line: its label and rectangle (view coordinates).
+    func foldPlaceholder(for r: VisibleRow, textX: CGFloat) -> (fold: Fold, line: CTLine, rect: NSRect)? {
+        guard r.isLastRowOfLine, let f = editor.display.fold(atHeader: r.line) else { return nil }
+        let x = textX + r.layout.xOffset + r.layout.width + metrics.charWidth
+        var label = " ⋯ "
+        let endBytes = editor.buffer.lineBytes(f.end)
+        let trimmed = String(decoding: endBytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+        if let c = trimmed.first, "})]".contains(c) || trimmed.hasPrefix("end") || trimmed.hasPrefix("</") { label += trimmed.count > 20 ? String(trimmed.prefix(20)) : trimmed }
+        let attr = NSAttributedString(string: label, attributes: [.font: metrics.font, .foregroundColor: theme.foldPlaceholder.nsColor])
+        let line = CTLineCreateWithAttributedString(attr)
+        let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+        return (f, line, NSRect(x: x, y: r.top + 2, width: w + 6, height: lineHeight - 4))
+    }
+
+    /// The fold whose placeholder is under `p` (view coordinates), if any.
+    func foldPlaceholder(at p: NSPoint) -> Fold? {
+        guard p.x >= gutterWidth else { return nil }
+        let textX = textOriginX - scrollX
+        for r in cachedVisibleRows() where p.y >= r.top && p.y < r.top + lineHeight {
+            if let ph = foldPlaceholder(for: r, textX: textX), ph.rect.insetBy(dx: -2, dy: -2).contains(p) { return ph.fold }
+        }
+        return nil
+    }
+
     func drawFoldPlaceholders(_ ctx: CGContext, rows: [VisibleRow], textX: CGFloat) {
-        for r in rows where r.isLastRowOfLine {
-            guard let f = editor.display.fold(atHeader: r.line) else { continue }
-            let x = textX + r.layout.xOffset + r.layout.width + metrics.charWidth
-            var label = " ⋯ "
-            let endBytes = editor.buffer.lineBytes(f.end)
-            let trimmed = String(decoding: endBytes, as: UTF8.self).trimmingCharacters(in: .whitespaces)
-            if let c = trimmed.first, "})]".contains(c) || trimmed.hasPrefix("end") || trimmed.hasPrefix("</") { label += trimmed.count > 20 ? String(trimmed.prefix(20)) : trimmed }
-            let attr = NSAttributedString(string: label, attributes: [.font: metrics.font, .foregroundColor: theme.foldPlaceholder.nsColor])
-            let line = CTLineCreateWithAttributedString(attr)
-            let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-            let rect = NSRect(x: x, y: r.top + 2, width: w + 6, height: lineHeight - 4)
+        for r in rows {
+            guard let ph = foldPlaceholder(for: r, textX: textX) else { continue }
             ctx.setFillColor(theme.foldPlaceholder.withAlpha(0.15).cgColor)
-            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 4, cornerHeight: 4, transform: nil))
+            ctx.addPath(CGPath(roundedRect: ph.rect, cornerWidth: 4, cornerHeight: 4, transform: nil))
             ctx.fillPath()
             ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-            ctx.textPosition = CGPoint(x: x + 3, y: r.top + metrics.baseline)
-            CTLineDraw(line, ctx)
+            ctx.textPosition = CGPoint(x: ph.rect.minX + 3, y: r.top + metrics.baseline)
+            CTLineDraw(ph.line, ctx)
         }
     }
 

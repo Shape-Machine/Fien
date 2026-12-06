@@ -23,7 +23,7 @@ extension EditorView {
             gutterHover = inGutter
             setNeedsDisplay(NSRect(x: 0, y: 0, width: gutterWidth, height: bounds.height))
         }
-        (inGutter ? NSCursor.arrow : NSCursor.iBeam).set()
+        (inGutter ? NSCursor.arrow : (foldPlaceholder(at: p) != nil ? NSCursor.pointingHand : NSCursor.iBeam)).set()
         scheduleHover(at: p)
     }
 
@@ -82,6 +82,13 @@ extension EditorView {
                 editor.setSelections(SelectionSet([Selection(anchor: s, head: e)]))
             }
             dragState = DragState(mode: .line, anchorRange: s..<e, columnAnchor: (line, 0), baseSelections: nil, lastPoint: p)
+            return
+        }
+
+        // Clicking a fold's "⋯" placeholder unfolds it, with the caret at the end of the header line.
+        if !flags.contains(.shift) && !flags.contains(.option), let f = foldPlaceholder(at: p) {
+            editor.toggleFold(line: f.header)
+            setSelection(Selection(caret: editor.buffer.lineRange(f.header).upperBound), adding: nil)
             return
         }
 
