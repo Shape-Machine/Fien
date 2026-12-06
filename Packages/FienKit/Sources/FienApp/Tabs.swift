@@ -186,7 +186,7 @@ private struct HorizontalTabItem: View {
     var body: some View {
         HStack(spacing: 4) {
             if doc.kind != .text {
-                Image(systemName: doc.kind == .settings ? "gearshape" : "terminal").font(.ui(11)).foregroundStyle(colors.secondary)
+                Image(systemName: doc.kind == .settings ? "gearshape" : doc.kind == .diff ? "plusminus" : "terminal").font(.ui(11)).foregroundStyle(colors.secondary)
             }
             Text(doc.displayName)
                 .font(.ui(12, weight: isSelected ? .medium : .regular))
@@ -342,7 +342,7 @@ private struct VerticalTabItem: View {
     var body: some View {
         HStack(spacing: 6) {
             if doc.kind != .text {
-                Image(systemName: doc.kind == .settings ? "gearshape" : "terminal").font(.ui(11)).foregroundStyle(colors.secondary)
+                Image(systemName: doc.kind == .settings ? "gearshape" : doc.kind == .diff ? "plusminus" : "terminal").font(.ui(11)).foregroundStyle(colors.secondary)
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(doc.displayName)

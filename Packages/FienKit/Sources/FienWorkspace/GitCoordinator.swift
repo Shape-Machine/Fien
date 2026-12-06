@@ -11,6 +11,24 @@ public final class GitCoordinator {
     public private(set) var changedCount = 0
     public private(set) var repoRoot: URL?
     @ObservationIgnored private var repo: GitRepository?
+
+    // Source control (the Changes view and diff tabs).
+    /// Staged/unstaged status, kept only while something tracks changes (`tracksChanges`).
+    public private(set) var snapshot: GitStatusSnapshot?
+    /// Bumped after every status refresh, so diff tabs know to reload.
+    public private(set) var statusRevision = 0
+    /// The long-running action under way ("Pushing…"), if any.
+    public private(set) var busy: String?
+    /// The last action's failure, as git said it.
+    public var lastError: String?
+    public var commitMessage = ""
+    /// Amend the last commit instead of making a new one. Turning it on with an empty message
+    /// fills in the last commit's message.
+    public var amend = false { didSet { if amend != oldValue { amendChanged() } } }
+    @ObservationIgnored private var amendPrefill: String?
+    /// Set while the Changes view (or a diff tab) shows this repository's status.
+    public var tracksChanges = false { didSet { if tracksChanges && !oldValue { refreshNow() } } }
+    public var repository: GitRepository? { repo }
     @ObservationIgnored private weak var tree: FileTree?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var headCache: [String: String?] = [:]   // relative path → HEAD content
@@ -65,12 +83,17 @@ public final class GitCoordinator {
         pendingChanged = []
         refreshCount += 1
         refreshInFlight = Task { [weak self] in
+            let wantsSnapshot = self?.tracksChanges ?? false
             async let statusResult = try? repo.statusIncludingParents()
             async let headResult = repo.headState()
+            async let snapshotResult = wantsSnapshot ? try? repo.snapshot() : nil
             let status = (await statusResult) ?? [:]
             let head = await headResult
+            let snap = await snapshotResult
             guard let self else { return }
             self.applyRefresh(status: status, head: head, repo: repo, changed: changed)
+            if wantsSnapshot, let snap, snap != self.snapshot { self.snapshot = snap }
+            self.statusRevision += 1
             self.refreshInFlight = nil
             if self.refreshAgain {
                 self.refreshAgain = false
@@ -95,6 +118,64 @@ public final class GitCoordinator {
                 documentChanged(d)
             }
         }
+    }
+
+    // MARK: Source control actions
+
+    /// Runs a git action, then refreshes status. A failure is kept in `lastError` (and returned
+    /// as false). `label` marks a long action as `busy` while it runs.
+    @discardableResult
+    public func perform(_ label: String? = nil, _ op: @escaping @Sendable (GitRepository) async throws -> Void) async -> Bool {
+        guard let repo else { return false }
+        if let label { busy = label }
+        defer { if label != nil { busy = nil } }
+        do {
+            try await op(repo)
+            lastError = nil
+            refreshNow()
+            return true
+        } catch {
+            lastError = (error as? GitCommandError)?.message ?? error.localizedDescription
+            refreshNow()
+            return false
+        }
+    }
+
+    /// Commits the staged changes with `commitMessage` (amending when `amend` is on).
+    @discardableResult
+    public func commit() async -> Bool {
+        let message = commitMessage, amend = self.amend
+        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            lastError = "Write a commit message first."
+            return false
+        }
+        let ok = await perform { try await $0.commit(message: message, amend: amend) }
+        if ok {
+            commitMessage = ""
+            amendPrefill = nil
+            self.amend = false
+        }
+        return ok
+    }
+
+    private func amendChanged() {
+        if amend {
+            guard commitMessage.isEmpty, let repo else { return }
+            Task { [weak self] in
+                let last = await repo.lastCommitMessage()
+                guard let self, self.amend, self.commitMessage.isEmpty, let last else { return }
+                self.amendPrefill = last
+                self.commitMessage = last
+            }
+        } else if let p = amendPrefill {
+            if commitMessage == p { commitMessage = "" }
+            amendPrefill = nil
+        }
+    }
+
+    /// Waits for the refresh under way (if any) to finish.
+    public func waitForRefresh() async {
+        while let t = refreshInFlight { await t.value }
     }
 
     /// Whether cached HEAD blobs must be dropped. `previous` is nil before the first refresh.

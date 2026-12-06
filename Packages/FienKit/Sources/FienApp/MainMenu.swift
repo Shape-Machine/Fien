@@ -174,6 +174,14 @@ enum MainMenu {
             cmd("restart_language_servers"), cmd("show_lsp_log"), cmd("show_language_servers"),
         ]))
 
+        // Source Control
+        main.addItem(submenu("Git", [
+            cmd("show_changes"), sep(),
+            cmd("git_open_changes"), cmd("git_stage_file"), cmd("git_unstage_file"), cmd("git_file_history"), sep(),
+            cmd("git_switch_branch"), cmd("git_create_branch"), sep(),
+            cmd("git_fetch"), cmd("git_pull"), cmd("git_push"),
+        ]))
+
         // Window
         let windowMenu = submenu("Window", [
             std("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),

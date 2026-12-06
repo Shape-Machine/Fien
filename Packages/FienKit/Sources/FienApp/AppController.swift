@@ -107,6 +107,17 @@ public final class AppController: NSObject, NSApplicationDelegate {
                     }
                     continue
                 }
+                if id.hasPrefix("open:") {
+                    _ = w.openFile(URL(fileURLWithPath: String(id.dropFirst("open:".count))))
+                    continue
+                }
+                if id.hasPrefix("git_diff:"), let git = w.gitFolders.first?.git, let root = git.repoRoot {
+                    // git_diff:<path>[:staged]
+                    let parts = id.dropFirst("git_diff:".count).split(separator: ":")
+                    let mode: DiffSpec.Mode = parts.count > 1 && parts[1] == "staged" ? .staged : .unstaged
+                    w.workspace.openDiffTab(DiffSpec(repoRoot: root, path: String(parts.first ?? ""), mode: mode))
+                    continue
+                }
                 if id.hasPrefix("palette_query:") {
                     w.palette.query = String(id.dropFirst("palette_query:".count))
                     let titles = w.palette.results.map(\.item.title)

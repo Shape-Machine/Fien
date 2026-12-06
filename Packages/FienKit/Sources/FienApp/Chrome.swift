@@ -21,19 +21,51 @@ struct SidebarView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            if !controller.workspace.folders.isEmpty { modePicker }
+            if controller.ui.sidebarMode == .changes && !controller.workspace.folders.isEmpty {
+                ChangesView(controller: controller, rowHeight: rowHeight)
+            } else {
+                files
+            }
+        }
+    }
+
+    /// Files / Changes switch at the top of the sidebar.
+    private var modePicker: some View {
+        let changed = controller.gitFolders.reduce(0) { $0 + $1.git.changedCount }
+        let mode = Binding(get: { controller.ui.sidebarMode }, set: { controller.ui.sidebarMode = $0 })
+        return Picker("Sidebar", selection: mode) {
+            Text("Files").tag(SidebarMode.files)
+            Text(changed > 0 ? "Changes \(changed)" : "Changes").tag(SidebarMode.changes)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+        .help("Files (⌘K ⌘B) / Changes (⌃⇧G)")
+    }
+
+    private var files: some View {
         let ws = controller.workspace
-        Group {
+        return Group {
             if !ws.folders.isEmpty {
                 List(selection: $selection) {
-                    ForEach(ws.folders) { folder in
+                    ForEach(Array(ws.folders.enumerated()), id: \.element.id) { index, folder in
                         let tree = folder.tree
                         let _ = tree.generation
                         let collapsible = ws.foldersAreCollapsible
                         let showsTree = ws.showsTree(of: folder)
+                        // Folders after the first get a divider and some space above their header.
+                        let gap: CGFloat = collapsible && index > 0 ? 10 : 0
                         Section {
                             folderHeader(folder, ws: ws, collapsible: collapsible)
-                                .foregroundStyle(.secondary)
-                                .frame(height: rowHeight)
+                                .frame(height: max(rowHeight, 24))
+                                .padding(.top, gap)
+                                .overlay(alignment: .top) {
+                                    if gap > 0 { Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 1).padding(.top, 2) }
+                                }
                                 .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 8))
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
@@ -132,18 +164,26 @@ struct SidebarView: View {
     }
 
     private func folderHeader(_ folder: ProjectFolder, ws: Workspace, collapsible: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
             if collapsible {
                 Image(systemName: "chevron.right")
                     .font(.ui(9, weight: .semibold))
+                    .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(folder.isCollapsed ? 0 : 90))
                     .frame(width: 12)
             }
-            Text(folder.name).font(.ui(11, weight: .semibold))
+            Text(folder.name).font(.ui(12, weight: .semibold)).lineLimit(1)
             if let branch = folder.git.branch {
-                Text(branch).foregroundStyle(.tertiary).font(.ui(11))
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.triangle.branch").font(.ui(10))
+                    Text(branch).lineLimit(1).truncationMode(.middle)
+                }
+                .font(.ui(11))
+                .foregroundStyle(.secondary)
             }
+            Spacer(minLength: 0)
         }
+        .contentShape(Rectangle())
         .help(folder.url.path)
         .contextMenu {
             Button("Add Folder to Project…") { controller.app.commands.run("add_folder", window: controller) }
@@ -392,7 +432,10 @@ struct FloatingStatus: View {
                 }
                 if hovering {
                     if let branch = ws.folder(containing: doc?.url ?? URL(fileURLWithPath: "/"))?.git.branch ?? ws.git.branch {
-                        Label(branch, systemImage: "arrow.triangle.branch")
+                        item({ controller.showBranchPicker() }) {
+                            Label(branch, systemImage: "arrow.triangle.branch")
+                        }
+                        .help("Switch Branch…")
                     }
                     if let d = doc, let status = ws.lsp.statusByLanguage[d.language.id] {
                         item({ controller.app.showPreferences(tab: .languageServers) }) {

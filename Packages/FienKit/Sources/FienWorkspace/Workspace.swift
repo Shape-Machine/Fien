@@ -435,6 +435,32 @@ public final class Workspace: Identifiable {
         return doc
     }
 
+    /// Shows a diff tab. An open diff of the same file is reused (its comparison switched),
+    /// so clicking through the Changes list doesn't pile up tabs.
+    @discardableResult
+    public func openDiffTab(_ spec: DiffSpec) -> Document {
+        for g in groups {
+            if let d = g.tabs.first(where: { $0.kind == .diff && $0.diff?.sameFile(as: spec) == true }) {
+                if d.diff != spec { d.diff = spec; d.untitledName = spec.title }
+                g.select(d)
+                if let i = groups.firstIndex(where: { $0.id == g.id }) { activeGroupIndex = i }
+                return d
+            }
+        }
+        let doc = Document.untitled(name: spec.title, settings: settings, text: "")
+        doc.kind = .diff
+        doc.diff = spec
+        let g = activeGroup
+        if let sel = g.selected, let i = g.tabs.firstIndex(where: { $0.id == sel.id }) { g.tabs.insert(doc, at: i + 1) } else { g.tabs.append(doc) }
+        g.select(doc)
+        return doc
+    }
+
+    /// The project folder whose repository has this root.
+    public func gitFolder(repoRoot: URL) -> ProjectFolder? {
+        folders.first { $0.git.repoRoot?.path == repoRoot.path }
+    }
+
     /// Opens a new terminal tab ("Terminal", "Terminal 2", …) next to the selected tab of the active group.
     /// The shell itself is owned by the window controller; this is only the tab.
     public func openTerminalTab() -> Document {

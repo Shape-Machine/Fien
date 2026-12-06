@@ -22,11 +22,15 @@ enum PanelKind: String, CaseIterable, Identifiable {
     }
 }
 
+enum SidebarMode: String { case files, changes }
+
 /// Per-window UI state observed by SwiftUI.
 @MainActor
 @Observable
 final class WindowUIState {
     var sidebarVisible = true
+    /// The sidebar shows the file tree or the Changes view.
+    var sidebarMode: SidebarMode = .files
     var panel: PanelKind?
     var panelHeight: CGFloat = 260
     var palette: PaletteMode?

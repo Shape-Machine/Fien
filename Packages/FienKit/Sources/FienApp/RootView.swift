@@ -321,6 +321,10 @@ struct GroupView: View {
                 } else {
                     colors.background
                 }
+            } else if let doc = group.selected, doc.kind == .diff {
+                if let m = DiffModel.model(for: doc, controller: controller) {
+                    DiffPage(controller: controller, doc: doc, model: m, colors: colors).id(doc.id)
+                }
             } else if let doc = group.selected {
                 DocumentEditor(controller: controller, group: group, doc: doc, colors: colors)
             } else {

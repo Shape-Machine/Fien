@@ -12,10 +12,12 @@ import FienSyntax
 @Observable
 public final class Document: Identifiable {
     /// What a tab shows: a text file, or a built-in page such as Settings.
-    public enum Kind: Sendable { case text, settings, terminal }
+    public enum Kind: Sendable { case text, settings, terminal, diff }
 
     public let id: UUID
     public internal(set) var kind: Kind = .text
+    /// What a `.diff` tab compares.
+    public internal(set) var diff: DiffSpec?
     public private(set) var url: URL?
     public var untitledName: String
     public let editor: Editor

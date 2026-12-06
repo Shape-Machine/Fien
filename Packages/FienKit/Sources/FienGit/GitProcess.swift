@@ -122,10 +122,11 @@ enum GitRunner {
     /// Runs git with `arguments` in `directory`. Never throws for a non-zero exit status;
     /// inspect `GitOutput.status`. At most `limiter.limit` git processes run at once; no thread
     /// is blocked while waiting (pipes are drained by readability handlers).
-    static func run(_ arguments: [String], in directory: URL) async throws -> GitOutput {
+    static func run(_ arguments: [String], in directory: URL, input: Data? = nil,
+                    timeout: TimeInterval = GitRunner.timeout) async throws -> GitOutput {
         guard let git = gitURL else { throw GitError.gitNotFound }
         return try await limiter.withPermit {
-            try await launch(git, arguments, in: directory)
+            try await launch(git, arguments, in: directory, input: input, timeout: timeout)
         }
     }
 
@@ -135,7 +136,7 @@ enum GitRunner {
 
     /// Runs `executable` and collects its output. Cancelling the calling task, or running past
     /// `timeout`, terminates the process and throws (`CancellationError` / `GitError.timedOut`).
-    static func launch(_ executable: URL, _ arguments: [String], in directory: URL,
+    static func launch(_ executable: URL, _ arguments: [String], in directory: URL, input: Data? = nil,
                        timeout: TimeInterval = GitRunner.timeout) async throws -> GitOutput {
         let holder = CollectorHolder()
         return try await withTaskCancellationHandler {
@@ -153,6 +154,9 @@ enum GitRunner {
                 env["LC_ALL"] = "C"
                 env["GIT_TERMINAL_PROMPT"] = "0"
                 env["GIT_PAGER"] = "cat"
+                // Never open an editor (merge messages from pull, etc.): accept git's default text.
+                env["GIT_EDITOR"] = "true"
+                env["GIT_SEQUENCE_EDITOR"] = "true"
                 env.removeValue(forKey: "GIT_DIR")
                 env.removeValue(forKey: "GIT_WORK_TREE")
                 env.removeValue(forKey: "GIT_INDEX_FILE")
@@ -161,7 +165,8 @@ enum GitRunner {
                 let errPipe = Pipe()
                 process.standardOutput = outPipe
                 process.standardError = errPipe
-                process.standardInput = FileHandle.nullDevice
+                let inPipe = input.map { _ in Pipe() }
+                process.standardInput = inPipe ?? FileHandle.nullDevice
                 c.retain([process, outPipe, errPipe])
                 outPipe.fileHandleForReading.readabilityHandler = { h in
                     let d = h.availableData
@@ -185,6 +190,14 @@ enum GitRunner {
                     c.fail(GitError.launchFailed(String(describing: error)))
                     return
                 }
+                if let inPipe, let input {
+                    // Feed stdin off this thread; a large input would otherwise block on a full pipe.
+                    DispatchQueue.global(qos: .utility).async {
+                        let h = inPipe.fileHandleForWriting
+                        try? h.write(contentsOf: input)
+                        try? h.close()
+                    }
+                }
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { [weak c] in
                     c?.stop(with: GitError.timedOut)
                 }
@@ -203,8 +216,9 @@ enum GitRunner {
     }
 
     /// Runs git and throws `GitError.commandFailed` on a non-zero exit status.
-    static func runChecked(_ arguments: [String], in directory: URL) async throws -> GitOutput {
-        let out = try await run(arguments, in: directory)
+    static func runChecked(_ arguments: [String], in directory: URL, input: Data? = nil,
+                           timeout: TimeInterval = GitRunner.timeout) async throws -> GitOutput {
+        let out = try await run(arguments, in: directory, input: input, timeout: timeout)
         guard out.status == 0 else {
             throw GitError.commandFailed(status: out.status, stderr: out.stderrString)
         }

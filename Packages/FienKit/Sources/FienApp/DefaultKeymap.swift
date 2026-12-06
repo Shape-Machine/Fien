@@ -102,6 +102,7 @@ enum DefaultKeymap {
         // View & layout
         k("cmd+k cmd+b", "toggle_side_bar")
         k("cmd+0", "focus_side_bar")
+        k("ctrl+shift+g", "show_changes")
         k("ctrl+`", "toggle_terminal")
         k("cmd+k cmd+m", "toggle_problems")
         k("cmd+k v", "toggle_markdown_preview")

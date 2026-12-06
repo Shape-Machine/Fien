@@ -1,6 +1,7 @@
 import AppKit
 import FienEditor
 import FienEditorView
+import FienGit
 import FienSettings
 import FienWorkspace
 
@@ -255,6 +256,34 @@ enum Commands {
             Task { await w.workspace.lsp.restartAll() }
         }
         r.add("show_lsp_log", "Language Servers: Show Log", "Code") { ctx in ctx.window?.togglePanel(.output, show: true) }
+
+        // MARK: Source Control
+        let hasRepo: @MainActor (CommandContext) -> Bool = { $0.window?.activeGit != nil }
+        r.add("show_changes", "Show Changes", "Source Control") { ctx in
+            guard let w = ctx.window else { return }
+            if w.ui.sidebarVisible && w.ui.sidebarMode == .changes { w.ui.sidebarMode = .files } else { w.showChanges() }
+        }
+        r.add("show_files", "Show Files", "Source Control") { ctx in ctx.window?.ui.sidebarVisible = true; ctx.window?.ui.sidebarMode = .files }
+        r.add("git_switch_branch", "Switch Branch…", "Source Control", enabled: hasRepo) { ctx in ctx.window?.showBranchPicker() }
+        r.add("git_create_branch", "Create Branch…", "Source Control", enabled: hasRepo) { ctx in ctx.window?.promptCreateBranch() }
+        r.add("git_fetch", "Fetch", "Source Control", enabled: hasRepo) { ctx in ctx.window?.sync(.fetch) }
+        r.add("git_pull", "Pull", "Source Control", enabled: hasRepo) { ctx in ctx.window?.sync(.pull) }
+        r.add("git_push", "Push", "Source Control", enabled: hasRepo) { ctx in ctx.window?.sync(.push) }
+        r.add("git_open_changes", "Open Changes", "Source Control", enabled: { $0.document?.url != nil }) { ctx in ctx.window?.openChangesForActiveFile() }
+        r.add("git_file_history", "File History…", "Source Control",
+              enabled: { $0.window?.workspace.activeDocument?.url != nil || $0.window?.workspace.activeDocument?.diff != nil }) { ctx in
+            ctx.window?.showFileHistory()
+        }
+        r.add("git_stage_file", "Stage File", "Source Control", enabled: { $0.document?.url != nil }) { ctx in
+            guard let w = ctx.window, let u = ctx.document?.url, let f = w.workspace.folder(containing: u),
+                  let rel = f.git.repository?.relativePath(for: u) else { return }
+            w.stage([GitChange(path: rel, area: .unstaged, code: "M")], in: f.git)
+        }
+        r.add("git_unstage_file", "Unstage File", "Source Control", enabled: { $0.document?.url != nil }) { ctx in
+            guard let w = ctx.window, let u = ctx.document?.url, let f = w.workspace.folder(containing: u),
+                  let rel = f.git.repository?.relativePath(for: u) else { return }
+            w.unstage([GitChange(path: rel, area: .staged, code: "M")], in: f.git)
+        }
 
         // MARK: View
         r.add("toggle_side_bar", "Toggle Side Bar", "View") { ctx in ctx.window?.ui.sidebarVisible.toggle() }

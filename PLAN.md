@@ -97,6 +97,33 @@ Recorded after implementing M0–M8. Where this list and §1 disagree, this list
   - Snippet tab-stops are inserted, but you can't Tab between them.
   - The key-bindings UI is read-only; edit `keymap.json` instead.
 
+## 2b. Git client (agreed 2026-12-06)
+
+Scope: the everyday loop (review, stage, commit, push/pull/fetch, branches, file history), quiet
+and native like the rest of the sidebar. Rebase, stash management, conflicts stay in the terminal.
+
+- **Changes view** replaces the file tree via a Files / Changes toggle at the top of the sidebar
+  (⌃⇧G, "Show Changes"). One collapsible section per repository: branch, ↑ahead ↓behind, Fetch /
+  Pull / Push buttons; a commit box (⌘↩ commits, Amend toggle, 50/72 subject hint); Staged and
+  Changes lists with M/A/D/R/U/? letters; stage, unstage, discard per file. Clicking a file opens
+  its diff, double-click opens the file.
+- **Discard** is permanent behind a confirmation dialog.
+- **Side-by-side diff tab**: old | new with aligned rows, syntax colours, unchanged runs folded
+  (click to expand). Working tree vs index for unstaged files, index vs HEAD for staged, parent vs
+  commit for history. Per-hunk Stage / Unstage / Revert, and the same for selected lines.
+  Refreshes when the file or index changes.
+- **Branches**: click the branch in the status bar (or "Switch Branch…") for a fuzzy picker of
+  local then remote branches plus "Create Branch…". If local changes block the switch, offer to
+  stash them and switch.
+- **Sync**: explicit Fetch / Pull / Push only (no background network). Push sets the upstream
+  the first time. Auth is git's (SSH agent, credential helper); Fien never asks for passwords.
+- **File history**: a picker of commits that touched the file (`log --follow`); picking one opens
+  that commit's diff for the file, read-only.
+- **Engine**: the git CLI through `GitRunner` (timeouts, cancellation, stdin for commit messages).
+  Partial staging computes the new index content from the line diff and writes it with
+  `hash-object -w` + `update-index --cacheinfo`, so no patch text is involved.
+- Build order: Changes view → diff tab → hunk/line staging → branches + sync → file history.
+
 ## 3. Engineering practices
 - Strict Swift 6 concurrency, warnings as errors.
 - Unit tests for every FienKit module; property/fuzz tests for the buffer and editor commands.
