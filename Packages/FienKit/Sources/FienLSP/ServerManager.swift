@@ -90,6 +90,15 @@ public actor ServerManager {
     private var failures: [String: String] = [:]
     private var subscribers: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var changeCallback: (@Sendable () -> Void)?
+    /// language id → resolved server (PATH scans are expensive; invalidated on any config change).
+    private var resolutionCache: [String: (server: ResolvedServer, at: ContinuousClock.Instant)] = [:]
+    /// Positive resolutions are re-scanned after this long, so newly installed preferred servers are found.
+    public var resolutionTTL: Duration = .seconds(300)
+    /// language id → when we last found no server (re-checked after `negativeResolutionTTL`).
+    private var negativeResolutionCache: [String: ContinuousClock.Instant] = [:]
+    public var negativeResolutionTTL: Duration = .seconds(30)
+    /// Number of uncached resolutions performed (for tests).
+    public private(set) var resolutionScans = 0
     private let urlSession: URLSession
 
     /// - Parameters:
@@ -111,13 +120,22 @@ public actor ServerManager {
     // MARK: Configuration & observation
 
     public func setCustomPaths(_ paths: [String: String]) {
+        guard paths != customPaths else { return }
         customPaths = paths
+        invalidateResolutions()
         notifyChange()
     }
 
     public func setRegistry(_ registry: [ServerDefinition]) {
         self.registry = registry
+        invalidateResolutions()
         notifyChange()
+    }
+
+    /// Drops cached language → server resolutions (settings, installs and registry changes call this).
+    public func invalidateResolutions() {
+        resolutionCache.removeAll()
+        negativeResolutionCache.removeAll()
     }
 
     /// A stream that yields whenever any server's status may have changed.
@@ -269,10 +287,26 @@ public actor ServerManager {
     }
 
     /// The first available server for a language.
+    /// Cached: PATH is scanned only on the first lookup per language (or after invalidation).
     public func resolve(languageId: String) async -> ResolvedServer? {
-        for def in candidates(languageId: languageId) {
-            if let r = await resolve(definition: def) { return r }
+        if let cached = resolutionCache[languageId] {
+            if ContinuousClock.now - cached.at < resolutionTTL, Self.isExecutable(cached.server.executableURL) {
+                return cached.server
+            }
+            resolutionCache[languageId] = nil
         }
+        if let miss = negativeResolutionCache[languageId], ContinuousClock.now - miss < negativeResolutionTTL {
+            return nil
+        }
+        resolutionScans += 1
+        for def in candidates(languageId: languageId) {
+            if let r = await resolve(definition: def) {
+                resolutionCache[languageId] = (r, .now)
+                negativeResolutionCache[languageId] = nil
+                return r
+            }
+        }
+        negativeResolutionCache[languageId] = .now
         return nil
     }
 
@@ -347,6 +381,7 @@ public actor ServerManager {
         do {
             try await performInstall(def, report: report)
             installing[id] = nil
+            invalidateResolutions()
             notifyChange()
         } catch {
             installing[id] = nil
@@ -370,6 +405,7 @@ public actor ServerManager {
         if FileManager.default.fileExists(atPath: dir.path) {
             try FileManager.default.removeItem(at: dir)
         }
+        invalidateResolutions()
         failures[id] = nil
         notifyChange()
     }

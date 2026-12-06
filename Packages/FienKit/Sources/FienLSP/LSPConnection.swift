@@ -49,7 +49,8 @@ enum RequestID: Hashable, Sendable, Codable {
     }
 }
 
-/// Envelope decoded first to classify an incoming message.
+/// Envelope decoded first to classify an incoming message. Deliberately does NOT touch
+/// `params`/`result`: those are decoded once, typed, straight from the message bytes.
 struct IncomingHeader: Decodable {
     struct ErrorBody: Decodable {
         var code: Int
@@ -57,17 +58,43 @@ struct IncomingHeader: Decodable {
     }
     var id: RequestID?
     var method: String?
-    var params: JSONValue?
     var error: ErrorBody?
 
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
-        id = c.lenient(RequestID.self, AnyKey("id"))
-        method = c.lenient(String.self, AnyKey("method"))
-        // Only decode params for server->client traffic (responses can be huge).
-        params = method != nil ? c.lenient(JSONValue.self, AnyKey("params")) : nil
-        error = c.lenient(ErrorBody.self, AnyKey("error"))
+        let idKey = AnyKey("id"), methodKey = AnyKey("method"), errorKey = AnyKey("error")
+        id = c.contains(idKey) ? c.lenient(RequestID.self, idKey) : nil
+        method = c.contains(methodKey) ? c.lenient(String.self, methodKey) : nil
+        error = c.contains(errorKey) ? c.lenient(ErrorBody.self, errorKey) : nil
     }
+}
+
+/// Decodes only `params` of a message.
+struct ParamsEnvelope<P: Decodable>: Decodable {
+    var params: P?
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        params = try c.decodeIfPresent(P.self, forKey: AnyKey("params"))
+    }
+}
+
+/// A server->client notification, kept as raw bytes so the consumer decodes `params`
+/// exactly once into the type it needs.
+public struct IncomingNotification: Sendable {
+    public let method: String
+    public let body: Data
+    public init(method: String, body: Data) {
+        self.method = method
+        self.body = body
+    }
+
+    /// Decodes `params` directly from the message bytes into a typed value.
+    public func decodeParams<P: Decodable>(_ type: P.Type = P.self) throws -> P? {
+        try JSONDecoder().decode(ParamsEnvelope<P>.self, from: body).params
+    }
+
+    /// `params` as a dynamic value (fast JSONSerialization path; for small payloads).
+    public var paramsJSON: JSONValue? { LSPConnection.paramsJSON(body) }
 }
 
 struct ResultEnvelope<R: Decodable>: Decodable {
@@ -125,6 +152,8 @@ public struct NullParams: Encodable, Sendable {
 /// A JSON-RPC 2.0 connection to a language server process over stdio.
 public actor LSPConnection {
     public typealias NotificationHandler = @Sendable (_ method: String, _ params: JSONValue?) -> Void
+    /// Receives notifications undecoded (preferred: decode params once, typed, off the connection actor).
+    public typealias RawNotificationHandler = @Sendable (IncomingNotification) -> Void
     /// Handles a server->client request. Return the result, or throw `LSPError.responseError` to reply with an error.
     public typealias RequestHandler = @Sendable (_ params: JSONValue?) async throws -> JSONValue
 
@@ -141,6 +170,7 @@ public actor LSPConnection {
     private var pending: [Int: Pending] = [:]
     private var requestHandlers: [String: RequestHandler] = [:]
     private var notificationHandler: NotificationHandler?
+    private var rawNotificationHandler: RawNotificationHandler?
     private var logHandler: (@Sendable (String) -> Void)?
     private var exitHandler: (@Sendable (Int32) -> Void)?
     private var exitStatus: Int32?
@@ -149,7 +179,7 @@ public actor LSPConnection {
     private var eventContinuation: AsyncStream<Event>.Continuation?
     private var stdoutEOF = false
     private var pendingExitStatus: Int32?
-    private let decoder = JSONDecoder()
+    private let decoder = JSONDecoder()  // header classification only
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.outputFormatting = [.withoutEscapingSlashes]
@@ -183,6 +213,7 @@ public actor LSPConnection {
     // MARK: Handlers
 
     public func setNotificationHandler(_ handler: NotificationHandler?) { notificationHandler = handler }
+    public func setRawNotificationHandler(_ handler: RawNotificationHandler?) { rawNotificationHandler = handler }
     public func setLogHandler(_ handler: (@Sendable (String) -> Void)?) { logHandler = handler }
     public func setExitHandler(_ handler: (@Sendable (Int32) -> Void)?) { exitHandler = handler }
     /// Registers (or replaces) the handler for a server->client request method.
@@ -299,32 +330,34 @@ public actor LSPConnection {
 
     // MARK: Sending
 
-    /// Sends a request and decodes its result.
-    public func request<P: Encodable & Sendable, R: Decodable & Sendable>(
+    /// Sends a request and decodes its result. Decoding happens after the response bytes are handed
+    /// back, outside the connection actor, so large results never block outgoing traffic.
+    public nonisolated func request<P: Encodable & Sendable, R: Decodable & Sendable>(
         _ method: String, _ params: P, as type: R.Type = R.self, timeout: Duration? = nil
     ) async throws -> R {
+        let data = try await requestData(method, params, timeout: timeout)
+        return try Self.decodeResult(data, method: method)
+    }
+
+    nonisolated static func decodeResult<R: Decodable>(_ data: Data, method: String) throws -> R {
+        do {
+            let decoder = JSONDecoder()
+            if let r = try decoder.decode(ResultEnvelope<R>.self, from: data).result { return r }
+            return try decoder.decode(R.self, from: Data("null".utf8))
+        } catch {
+            throw LSPError.decodingFailed(method: method, detail: "\(error)")
+        }
+    }
+
+    /// Sends a request and returns the raw response message bytes.
+    func requestData<P: Encodable & Sendable>(_ method: String, _ params: P, timeout: Duration?) async throws -> Data {
         guard isRunning, stdinHandle != nil else { throw exitStatus.map(LSPError.serverExited) ?? .notRunning }
         let id = nextID
         nextID += 1
         let body = try encoder.encode(OutgoingRequest(id: .int(id), method: method, params: params))
-        let decoder = self.decoder
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<R, any Error>) in
-                let resume: @Sendable (Result<Data, any Error>) -> Void = { result in
-                    switch result {
-                    case .failure(let e): cont.resume(throwing: e)
-                    case .success(let data):
-                        do {
-                            if let r = try decoder.decode(ResultEnvelope<R>.self, from: data).result {
-                                cont.resume(returning: r)
-                            } else {
-                                cont.resume(returning: try decoder.decode(R.self, from: Data("null".utf8)))
-                            }
-                        } catch {
-                            cont.resume(throwing: LSPError.decodingFailed(method: method, detail: "\(error)"))
-                        }
-                    }
-                }
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, any Error>) in
+                let resume: @Sendable (Result<Data, any Error>) -> Void = { cont.resume(with: $0) }
                 var timeoutTask: Task<Void, Never>?
                 if let timeout {
                     timeoutTask = Task { [weak self] in
@@ -421,9 +454,10 @@ public actor LSPConnection {
         }
         if let method = header.method {
             if let id = header.id {
-                handleServerRequest(id: id, method: method, params: header.params)
+                handleServerRequest(id: id, method: method, params: Self.paramsJSON(body))
             } else {
-                notificationHandler?(method, header.params)
+                rawNotificationHandler?(IncomingNotification(method: method, body: body))
+                if let notificationHandler { notificationHandler(method, Self.paramsJSON(body)) }
             }
             return
         }
@@ -435,6 +469,13 @@ public actor LSPConnection {
         } else {
             p.resume(.success(body))
         }
+    }
+
+    /// `params` of a message as a dynamic value, via JSONSerialization (no Codable error cascade).
+    nonisolated static func paramsJSON(_ body: Data) -> JSONValue? {
+        guard let obj = try? JSONSerialization.jsonObject(with: body, options: []) as? [String: Any],
+              let params = obj["params"], !(params is NSNull) else { return nil }
+        return JSONValue(foundation: params)
     }
 
     private func handleServerRequest(id: RequestID, method: String, params: JSONValue?) {

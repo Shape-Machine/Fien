@@ -1,4 +1,5 @@
 import SwiftUI
+import FienTheme
 import FienSearch
 
 /// Project-wide find / replace panel, for a bottom panel or a sidebar.
@@ -52,7 +53,7 @@ public struct ProjectSearchView: View {
                     showReplace.toggle()
                 } label: {
                     Image(systemName: showReplace ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.ui(10, weight: .semibold))
                         .frame(width: 14, height: 18)
                         .contentShape(Rectangle())
                 }
@@ -78,7 +79,7 @@ public struct ProjectSearchView: View {
                     showFilters.toggle()
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.ui(11, weight: .semibold))
                         .frame(width: 20, height: 18)
                         .contentShape(Rectangle())
                 }
@@ -100,7 +101,7 @@ public struct ProjectSearchView: View {
                         confirmReplace = true
                     } label: {
                         Image(systemName: "arrow.2.squarepath")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.ui(11, weight: .medium))
                             .frame(width: 20, height: 18)
                     }
                     .buttonStyle(.borderless)
@@ -122,7 +123,7 @@ public struct ProjectSearchView: View {
                     ProgressView().controlSize(.mini)
                 }
                 Text(model.summary)
-                    .font(.system(size: 11).monospacedDigit())
+                    .font(.ui(11).monospacedDigit())
                     .foregroundStyle(model.errorText != nil ? Color.red : Color.secondary)
                     .lineLimit(2)
                     .truncationMode(.tail)
@@ -132,7 +133,7 @@ public struct ProjectSearchView: View {
                         if allCollapsed { collapsed.removeAll() } else { collapsed = Set(model.results.map(\.relativePath)) }
                     }
                     .buttonStyle(.link)
-                    .font(.system(size: 11))
+                    .font(.ui(11))
                 }
             }
             .padding(.leading, 18)
@@ -143,7 +144,7 @@ public struct ProjectSearchView: View {
         FieldBox {
             TextField(prompt, text: text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .font(.ui(12))
                 .focused($focus, equals: field)
                 .onSubmit { model.run() }
         }
@@ -203,7 +204,7 @@ public struct ProjectSearchView: View {
                 if model.isCapped {
                     Label("Showing the first \(ProjectSearchModel.displayMatchLimit.formatted()) results. Refine the search to see more.",
                           systemImage: "exclamationmark.triangle")
-                        .font(.system(size: 11))
+                        .font(.ui(11))
                         .foregroundStyle(.secondary)
                 }
                 ForEach(rows) { row in
@@ -261,23 +262,23 @@ private struct FileRow: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.ui(9, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 12)
             Image(systemName: "doc.text")
-                .font(.system(size: 11))
+                .font(.ui(11))
                 .foregroundStyle(.secondary)
             Text(fileName)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.ui(12, weight: .semibold))
                 .lineLimit(1)
             Text(directory)
-                .font(.system(size: 11))
+                .font(.ui(11))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.head)
             Spacer(minLength: 4)
             Text(result.matches.count.formatted())
-                .font(.system(size: 10, weight: .medium).monospacedDigit())
+                .font(.ui(10, weight: .medium).monospacedDigit())
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
                 .background(Capsule().fill(Color.secondary.opacity(0.18)))

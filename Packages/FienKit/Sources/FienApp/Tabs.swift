@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import FienTheme
 import FienSettings
 import FienWorkspace
 
@@ -80,7 +81,7 @@ struct TabStripButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: systemImage).font(.system(size: 12))
+            Image(systemName: systemImage).font(.ui(12))
                 .frame(width: 28, height: TabBar.height).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -109,7 +110,7 @@ private struct TabCloseMark: View {
                 Circle().fill(colors.foreground.opacity(0.7)).frame(width: 7, height: 7)
             } else if hovering || isSelected {
                 Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                    Image(systemName: "xmark").font(.ui(9, weight: .bold))
                         .frame(width: 16, height: 16).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -183,19 +184,18 @@ private struct HorizontalTabItem: View {
     @State private var hovering = false
 
     var body: some View {
-        let _ = doc.revision
         HStack(spacing: 4) {
             if doc.kind != .text {
-                Image(systemName: doc.kind == .settings ? "gearshape" : "terminal").font(.system(size: 11)).foregroundStyle(colors.secondary)
+                Image(systemName: doc.kind == .settings ? "gearshape" : "terminal").font(.ui(11)).foregroundStyle(colors.secondary)
             }
             Text(doc.displayName)
-                .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                .font(.ui(12, weight: isSelected ? .medium : .regular))
                 .italic(doc.url == nil && doc.kind == .text)
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: 180, alignment: .leading)
                 .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(isSelected ? colors.foreground : colors.secondary)
+                .foregroundStyle(isSelected ? colors.activeTabForeground : colors.inactiveTabForeground)
             TabCloseMark(doc: doc, hovering: hovering, isSelected: isSelected, colors: colors, close: close)
         }
         .padding(.leading, 10)
@@ -228,23 +228,47 @@ enum TabColumn {
     /// Row chrome around the title: paddings, close button, list insets, accent bar.
     private static let chrome: CGFloat = 10 + 6 + 6 + 16 + 12 + 8 + 14   // + slack so short titles never truncate
 
-    static func autoWidth(for tabs: [Document]) -> CGFloat {
-        let titleFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    /// Measured widths by (font, titles) so re-renders don't re-measure every tab title.
+    private static var cache: [CacheKey: CGFloat] = [:]
+    struct CacheKey: Hashable {
+        var family: String
+        var size: Double
+        var titles: [String]
+    }
+
+    @MainActor static func autoWidth(for tabs: [Document]) -> CGFloat {
         let names = Dictionary(grouping: tabs, by: \.displayName)
+        // Everything the measurement depends on: kind (icon), title, and the parent shown for duplicate names.
+        let titles = tabs.map { d -> String in
+            let dup = (names[d.displayName]?.count ?? 0) > 1
+            let parent = dup ? (d.url?.deletingLastPathComponent().lastPathComponent ?? "") : ""
+            return "\(d.kind == .text ? 0 : 1)\u{1}\(d.displayName)\u{1}\(parent)"
+        }
+        let key = CacheKey(family: InterfaceFont.shared.family, size: InterfaceFont.shared.size, titles: titles)
+        if let w = cache[key] { return w }
+        let w = measure(tabs, names: names)
+        if cache.count > 32 { cache.removeAll() }
+        cache[key] = w
+        return w
+    }
+
+    private static func measure(_ tabs: [Document], names: [String: [Document]]) -> CGFloat {
+        let titleFont = InterfaceFont.shared.nsFont(12, weight: .medium)
         var widest: CGFloat = 0
         for d in tabs {
             var w = (d.displayName as NSString).size(withAttributes: [.font: titleFont]).width
-            if d.kind != .text { w += 22 }
+            if d.kind != .text { w += 22 * InterfaceFont.shared.scale }
             if (names[d.displayName]?.count ?? 0) > 1, let parent = d.url?.deletingLastPathComponent().lastPathComponent {
-                w = max(w, (parent as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 10)]).width)
+                w = max(w, (parent as NSString).size(withAttributes: [.font: InterfaceFont.shared.nsFont(10)]).width)
             }
             widest = max(widest, w)
         }
-        return min(max(ceil(widest + chrome), autoRange.lowerBound), autoRange.upperBound)
+        let scale = InterfaceFont.shared.scale
+        return min(max(ceil(widest + chrome), autoRange.lowerBound * scale), autoRange.upperBound * scale)
     }
 
     /// The column width to use: the user's fixed width if they set one, otherwise automatic.
-    static func width(for tabs: [Document], manual: Double) -> CGFloat {
+    @MainActor static func width(for tabs: [Document], manual: Double) -> CGFloat {
         manual > 0 ? CGFloat(manual) : autoWidth(for: tabs)
     }
 }
@@ -316,20 +340,19 @@ private struct VerticalTabItem: View {
     @State private var hovering = false
 
     var body: some View {
-        let _ = doc.revision
         HStack(spacing: 6) {
             if doc.kind != .text {
-                Image(systemName: doc.kind == .settings ? "gearshape" : "terminal").font(.system(size: 11)).foregroundStyle(colors.secondary)
+                Image(systemName: doc.kind == .settings ? "gearshape" : "terminal").font(.ui(11)).foregroundStyle(colors.secondary)
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text(doc.displayName)
-                    .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                    .font(.ui(12, weight: isSelected ? .medium : .regular))
                     .italic(doc.url == nil && doc.kind == .text)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .foregroundStyle(isSelected ? colors.foreground : colors.secondary)
+                    .foregroundStyle(isSelected ? colors.activeTabForeground : colors.inactiveTabForeground)
                 if showParent, let parent = doc.url?.deletingLastPathComponent().lastPathComponent {
-                    Text(parent).font(.system(size: 10)).foregroundStyle(colors.secondary.opacity(0.8)).lineLimit(1)
+                    Text(parent).font(.ui(10)).foregroundStyle(colors.secondary.opacity(0.8)).lineLimit(1)
                 }
             }
             Spacer(minLength: 0)
@@ -337,7 +360,7 @@ private struct VerticalTabItem: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)
-        .frame(height: showParent ? 36 : 28)
+        .frame(height: (showParent ? 36 : 28) * max(1, InterfaceFont.shared.scale))
         .background {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .fill(isSelected ? colors.activeTab : (hovering ? colors.activeTab.opacity(0.5) : .clear))

@@ -98,6 +98,8 @@ public final class Workspace: Identifiable {
     @ObservationIgnored private var revealSerial = 0
     @ObservationIgnored private var indexTask: Task<Void, Never>?
     @ObservationIgnored private var externalCheckPending = false
+    @ObservationIgnored private var externalCheckAll = false
+    @ObservationIgnored private var externalCheckPaths: Set<String> = []
 
     public let lsp: LSPCoordinator
     public let git: GitCoordinator
@@ -144,7 +146,9 @@ public final class Workspace: Identifiable {
         let tree = FileTree(rootURL: r, excludePatterns: settings.fileExcludePatterns)
         // The primary folder shares the workspace git coordinator (which also drives document gutters).
         let g = folders.isEmpty ? git : GitCoordinator()
-        tree.onFilesChanged = { [weak self, weak g] rel in self?.filesChanged(rel, git: g) }
+        tree.setIndexFilter(excludePatterns: settings.fileExcludePatterns + settings.searchExcludePatterns,
+                            respectGitignore: settings.respectGitignore)
+        tree.onFilesChanged = { [weak self, weak g] changes in self?.filesChanged(changes, root: r, git: g) }
         folders.append(ProjectFolder(url: r, tree: tree, git: g))
         g.attach(root: r, tree: tree)
         syncLSPFolders()
@@ -214,21 +218,96 @@ public final class Workspace: Identifiable {
         }
     }
 
-    private func filesChanged(_ rel: [String], git g: GitCoordinator?) {
-        if rel.contains(where: { !$0.hasPrefix(".git/") && !$0.contains("/.git/") }) {
+    private func filesChanged(_ changes: FileEventChanges, root: URL, git g: GitCoordinator?) {
+        let base = root.standardizedFileURL.path
+        let absChanged = Set(changes.changedFiles.map { base + "/" + $0 })
+        if changes.fullRescan || changes.ignoreRulesChanged {
             scheduleIndexRebuild()
+        } else if !changes.indexPaths.isEmpty {
+            scheduleIndexUpdate(root: root, paths: changes.indexPaths)
         }
-        g?.scheduleRefresh()
-        checkExternalChanges()
+        if changes.gitRelevant || changes.fullRescan { g?.scheduleRefresh(changedFiles: absChanged) }
+        if changes.fullRescan {
+            checkExternalChanges()
+        } else if !absChanged.isEmpty {
+            checkExternalChanges(paths: absChanged)
+        }
     }
 
     @ObservationIgnored private var indexDebounce: Task<Void, Never>?
+    @ObservationIgnored private var pendingIndexPaths: [URL: Set<String>] = [:]
+    @ObservationIgnored private var pendingFullIndex = false
+
     private func scheduleIndexRebuild() {
+        pendingFullIndex = true
+        scheduleIndexFlush(after: .seconds(1))
+    }
+
+    /// Queues root-relative paths whose existence changed for an incremental index update.
+    private func scheduleIndexUpdate(root: URL, paths: Set<String>) {
+        pendingIndexPaths[root.standardizedFileURL, default: []].formUnion(paths)
+        scheduleIndexFlush(after: .milliseconds(300))
+    }
+
+    private func scheduleIndexFlush(after delay: Duration) {
         indexDebounce?.cancel()
         indexDebounce = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            self?.rebuildFileIndex()
+            self?.flushIndexChanges()
+        }
+    }
+
+    private func flushIndexChanges() {
+        let pending = pendingIndexPaths
+        let full = pendingFullIndex
+        pendingIndexPaths = [:]
+        pendingFullIndex = false
+        // Nested folders share files (deduplicated by the full walk); keep that path simple.
+        let urls = folders.map(\.url.path)
+        let nested = urls.contains { a in urls.contains { b in a != b && a.hasPrefix(b.hasSuffix("/") ? b : b + "/") } }
+        if full || nested || isIndexing {
+            if full || nested || !pending.isEmpty { rebuildFileIndex() }
+            return
+        }
+        guard !pending.isEmpty else { return }
+        let excludes = settings.fileExcludePatterns + settings.searchExcludePatterns
+        let gitignore = settings.respectGitignore
+        let prefixNames = folders.count > 1
+        let updaters: [(FileIndexUpdater, Set<String>)] = pending.compactMap { root, paths in
+            guard let f = folders.first(where: { $0.url.path == root.path }) else { return nil }
+            return (FileIndexUpdater(root: f.url, displayPrefix: prefixNames ? f.name + "/" : "",
+                                     excludePatterns: excludes, respectGitignore: gitignore), paths)
+        }
+        let previous = indexTask
+        indexTask = Task { [weak self] in
+            await previous?.value
+            guard let self, !Task.isCancelled else { return }
+            let base = self.fileIndex
+            let result = await Task.detached(priority: .utility) { () -> [WalkedFile]? in
+                var index = base
+                for (u, paths) in updaters {
+                    guard let next = u.apply(paths, to: index) else { return nil }
+                    index = next
+                }
+                return index
+            }.value
+            guard !Task.isCancelled else { return }
+            if let result {
+                if result != self.fileIndex { self.fileIndex = result }
+            } else {
+                self.rebuildFileIndex()
+            }
+        }
+    }
+
+    /// Waits for pending index work (for tests).
+    func waitForIndex() async {
+        while true {
+            if let d = indexDebounce { await d.value }
+            let t = indexTask
+            await t?.value
+            if indexTask == t { return }
         }
     }
 
@@ -461,15 +540,30 @@ public final class Workspace: Identifiable {
         onContentChanged?()
     }
 
-    /// Checks open documents for on-disk modifications and reloads clean ones.
-    public func checkExternalChanges() {
+    /// Checks open documents for on-disk modifications and reloads clean ones. With `paths`
+    /// (absolute, standardized), only documents at those paths are examined.
+    public func checkExternalChanges(paths: Set<String>? = nil) {
+        if let paths {
+            if !externalCheckAll { externalCheckPaths.formUnion(paths) }
+        } else {
+            externalCheckAll = true
+            externalCheckPaths = []
+        }
         guard !externalCheckPending else { return }
         externalCheckPending = true
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.externalCheckPending = false
-                for doc in self.allDocuments where doc.diskChangedExternally() {
+                let all = self.externalCheckAll
+                let only = self.externalCheckPaths
+                self.externalCheckAll = false
+                self.externalCheckPaths = []
+                for doc in self.allDocuments {
+                    if !all {
+                        guard let p = doc.url?.standardizedFileURL.path, only.contains(p) else { continue }
+                    }
+                    guard doc.diskChangedExternally() else { continue }
                     guard doc.existsOnDisk else { continue }
                     if doc.isDirty {
                         if self.confirmReloadDirty?(doc) == true { try? doc.reloadFromDisk(settings: self.settings) }
@@ -484,7 +578,10 @@ public final class Workspace: Identifiable {
 
     public func applySettings() {
         let s = settings
-        for f in folders { f.tree.excludePatterns = s.fileExcludePatterns }
+        for f in folders {
+            f.tree.excludePatterns = s.fileExcludePatterns
+            f.tree.setIndexFilter(excludePatterns: s.fileExcludePatterns + s.searchExcludePatterns, respectGitignore: s.respectGitignore)
+        }
         for d in allDocuments { d.apply(settings: s) }
     }
 
@@ -517,5 +614,88 @@ public final class Workspace: Identifiable {
 
     public func shutdown() async {
         await lsp.shutdownAll()
+    }
+}
+
+/// Applies existence changes under one project folder to the Goto Anything index without
+/// re-walking the whole folder: removed paths (and everything below them) are dropped,
+/// created files are added, and created directories are walked on their own.
+struct FileIndexUpdater: Sendable {
+    let root: URL
+    /// Prepended to index relative paths ("Name/" when the project has several folders).
+    let displayPrefix: String
+    let excludePatterns: [String]
+    let respectGitignore: Bool
+
+    init(root: URL, displayPrefix: String, excludePatterns: [String], respectGitignore: Bool) {
+        self.root = root.standardizedFileURL
+        self.displayPrefix = displayPrefix
+        self.excludePatterns = excludePatterns
+        self.respectGitignore = respectGitignore
+    }
+
+    /// Returns the updated index, or nil when a full walk is required (e.g. a symlinked folder).
+    func apply(_ rawPaths: Set<String>, to index: [WalkedFile]) -> [WalkedFile]? {
+        if rawPaths.contains("") { return nil }
+        // Keep only the outermost paths: a changed directory covers everything below it.
+        let sorted = rawPaths.sorted()
+        var paths: [String] = []
+        for p in sorted where !paths.contains(where: { p.hasPrefix($0 + "/") }) { paths.append(p) }
+
+        let rootPath = root.path.count > 1 && root.path.hasSuffix("/") ? String(root.path.dropLast()) : root.path
+        let shown = paths.map { displayPrefix + $0 }
+        var out = index.filter { f in
+            let r = f.relativePath
+            return !shown.contains { r == $0 || (r.hasPrefix($0) && r.utf8.count > $0.utf8.count && r.utf8[r.utf8.index(r.utf8.startIndex, offsetBy: $0.utf8.count)] == UInt8(ascii: "/")) }
+        }
+
+        let matcher = respectGitignore ? IgnoreMatcher(root: root, extraPatterns: excludePatterns) : nil
+        let globs = excludePatterns.compactMap { GlobPattern($0) }
+        func excluded(_ rel: String, isDirectory: Bool) -> Bool {
+            if let matcher { return matcher.isIgnored(relativePath: rel, isDirectory: isDirectory) }
+            if rel.split(separator: "/").contains(".git") { return true }
+            return globs.contains { $0.matchesPathOrAncestor(relativePath: rel, isDirectory: isDirectory) }
+        }
+        // Basename-only patterns mean the same thing relative to any subdirectory, so they can
+        // prune a sub-walk; anchored ones are applied afterwards.
+        let hasNegation = excludePatterns.contains { $0.hasPrefix("!") }
+        let subWalkExcludes = hasNegation ? [] : excludePatterns.filter { p in
+            var t = Substring(p)
+            while t.hasSuffix("/") { t = t.dropLast() }
+            if t.hasPrefix("**/") { t = t.dropFirst(3) }
+            return !t.isEmpty && !t.contains("/")
+        }
+
+        var added: [WalkedFile] = []
+        let fm = FileManager.default
+        for rel in paths {
+            let abs = rootPath + "/" + rel
+            guard let attrs = try? fm.attributesOfItem(atPath: abs), let type = attrs[.type] as? FileAttributeType else { continue }
+            var isDir = type == .typeDirectory
+            if type == .typeSymbolicLink {
+                var b: ObjCBool = false
+                guard fm.fileExists(atPath: abs, isDirectory: &b) else { continue }
+                if b.boolValue { return nil }   // walker-specific symlink rules: do a full walk
+                isDir = false
+            }
+            if excluded(rel, isDirectory: isDir) { continue }
+            if isDir {
+                let walked = FileWalker(root: URL(filePath: abs, directoryHint: .isDirectory), excludeGlobs: subWalkExcludes,
+                                        respectGitignore: respectGitignore, includeHidden: true).walk()
+                for f in walked {
+                    let full = rel + "/" + f.relativePath
+                    if excluded(full, isDirectory: false) { continue }
+                    added.append(WalkedFile(url: URL(filePath: rootPath + "/" + full, directoryHint: .notDirectory),
+                                            relativePath: displayPrefix + full))
+                }
+            } else {
+                added.append(WalkedFile(url: URL(filePath: abs, directoryHint: .notDirectory), relativePath: displayPrefix + rel))
+            }
+        }
+        if !added.isEmpty {
+            out.append(contentsOf: added)
+            out.sort { $0.relativePath.utf8.lexicographicallyPrecedes($1.relativePath.utf8) }
+        }
+        return out
     }
 }

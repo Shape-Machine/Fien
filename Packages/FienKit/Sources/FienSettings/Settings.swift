@@ -33,6 +33,9 @@ public struct Settings: Sendable, Hashable {
     public var fontSize: Double = 13
     public var lineHeight: Double = 1.45        // multiplier of font size
     public var fontLigatures: Bool = true
+    // Interface font (sidebar, tabs, palette, status, find bar)
+    public var uiFontFamily: String = ""        // "" = system font (SF Pro)
+    public var uiFontSize: Double = 13
     // Indentation & wrapping
     public var tabSize: Int = 4
     public var insertSpaces: Bool = true
@@ -52,11 +55,12 @@ public struct Settings: Sendable, Hashable {
     public var trimTrailingWhitespaceOnSave: Bool = false
     public var ensureNewlineAtEOF: Bool = true
     // Layout
-    public var tabPlacement: TabPlacement = .left
+    public var tabPlacement: TabPlacement = .top
     public var sidebarPosition: SidebarPosition = .left
+    public var sidebarRowHeight: Double = 24     // points per file row in the sidebar
     // Themes
-    public var themeLight: String = "Fien Light"
-    public var themeDark: String = "Fien Dark"
+    public var themeLight: String = "GitHub Light Default"
+    public var themeDark: String = "GitHub Dark Default"
     // Session
     public var hotExit: Bool = true
     public var restoreSession: Bool = true
@@ -182,6 +186,8 @@ public struct Settings: Sendable, Hashable {
         field("font_size", \.fontSize),
         field("line_height", \.lineHeight),
         field("font_ligatures", \.fontLigatures),
+        field("ui_font_family", \.uiFontFamily),
+        field("ui_font_size", \.uiFontSize),
         field("tab_size", \.tabSize),
         field("insert_spaces", \.insertSpaces),
         field("detect_indentation", \.detectIndentation),
@@ -199,6 +205,7 @@ public struct Settings: Sendable, Hashable {
         field("ensure_newline_at_eof", \.ensureNewlineAtEOF),
         field("tab_placement", \.tabPlacement),
         field("sidebar_position", \.sidebarPosition),
+        field("sidebar_row_height", \.sidebarRowHeight),
         field("theme_light", \.themeLight),
         field("theme_dark", \.themeDark),
         field("hot_exit", \.hotExit),

@@ -7,17 +7,31 @@ import FienLSP
 import FienSettings
 
 /// Connects open documents to language servers: lifecycle, incremental sync, diagnostics and requests.
+///
+/// Servers are shared app-wide through `LSPCoordinator.pool`: windows on the same root reuse one
+/// process per server, each URI is opened on the server once (the first window's document owns
+/// sync for it), and a server with no open documents is stopped after `pool.idleGrace`.
 @MainActor
 @Observable
 public final class LSPCoordinator {
+    /// App-wide server registry shared by every window's coordinator.
+    public static let pool: ServerPool<LanguageServerClient, LSPCoordinator> = makePool()
+
+    private static func makePool() -> ServerPool<LanguageServerClient, LSPCoordinator> {
+        ServerPool(idleGrace: .seconds(60), stopClient: stopServer)
+    }
+
+    private nonisolated static func stopServer(_ c: LanguageServerClient) async {
+        await c.shutdown(timeout: .seconds(3))
+    }
+
     public let manager: ServerManager
     public var rootURL: URL?
     /// All project folders; running servers are told when this changes.
     public var workspaceFolders: [URL] = [] {
         didSet {
             guard workspaceFolders != oldValue else { return }
-            let folders = workspaceFolders
-            for c in clients.values { Task { await c.setWorkspaceFolders(folders) } }
+            for sid in clients.keys { syncWorkspaceFolders(sid) }
         }
     }
     /// Short status for the status bar, keyed by language id ("sourcekit-lsp", "indexing…", "not installed").
@@ -26,19 +40,22 @@ public final class LSPCoordinator {
     /// Diagnostics for every file a server reported on, for the Problems panel.
     public private(set) var allDiagnostics: [URL: [Diagnostic]] = [:]
     public private(set) var logLines: [String] = []
+    /// Totals over `allDiagnostics`, maintained incrementally in `receive` (read several times per render).
+    public private(set) var errorCount = 0
+    public private(set) var warningCount = 0
 
     @ObservationIgnored private let settingsStore: SettingsStore
     @ObservationIgnored private var clients: [String: LanguageServerClient] = [:]        // server id → client
-    @ObservationIgnored private var starting: [String: Task<LanguageServerClient?, Never>] = [:]
+    @ObservationIgnored private var keys: [String: ServerPoolKey] = [:]                   // server id → pool key
+    @ObservationIgnored private var languageServer: [String: String] = [:]                // language → server id (cache)
+    @ObservationIgnored private var appliedPaths: [String: String]?
     @ObservationIgnored private var docServer: [UUID: String] = [:]                      // doc → server id
     @ObservationIgnored private var openURIs: [UUID: URL] = [:]
     @ObservationIgnored private var docs: [UUID: WeakDoc] = [:]
-    @ObservationIgnored private var chain: [String: Task<Void, Never>] = [:]             // per-server ordered sends
-    @ObservationIgnored private var failedLanguages: Set<String> = []
+    @ObservationIgnored private var diagnosticCounts: [URL: (errors: Int, warnings: Int)] = [:]
     @ObservationIgnored public weak var workspace: Workspace?
 
     final class WeakDoc { weak var doc: Document?; init(_ d: Document) { doc = d } }
-    final class WeakSelf: @unchecked Sendable { weak var value: LSPCoordinator?; init(_ v: LSPCoordinator) { value = v } }
 
     public init(settingsStore: SettingsStore, manager: ServerManager = ServerManager()) {
         self.settingsStore = settingsStore
@@ -49,6 +66,9 @@ public final class LSPCoordinator {
     public func applyOverrides() {
         var paths: [String: String] = [:]
         for (id, o) in settingsStore.settings.lsp { if let p = o.path, !p.isEmpty { paths[id] = (p as NSString).expandingTildeInPath } }
+        guard paths != appliedPaths else { return }
+        if appliedPaths != nil { languageServer.removeAll() }
+        appliedPaths = paths
         let m = manager
         Task { await m.setCustomPaths(paths) }
     }
@@ -63,55 +83,89 @@ public final class LSPCoordinator {
 
     private func client(forLanguage lang: String) async -> (String, LanguageServerClient)? {
         guard let root = rootURL ?? openURIs.values.first?.deletingLastPathComponent() else { return nil }
+        // Fast path: a known server for this language that is already running (no PATH scan).
+        if let sid = languageServer[lang] {
+            if settingsStore.settings.lsp[sid]?.enabled == false { statusByLanguage[lang] = "Disabled"; return nil }
+            if let c = clients[sid] { return (sid, c) }
+        }
         guard let resolved = await manager.resolve(languageId: lang) else {
             statusByLanguage[lang] = "No server"
             return nil
         }
         let sid = resolved.definition.id
+        languageServer[lang] = sid
         if settingsStore.settings.lsp[sid]?.enabled == false { statusByLanguage[lang] = "Disabled"; return nil }
         if let c = clients[sid] { return (sid, c) }
-        if let t = starting[sid] { return await t.value.map { (sid, $0) } }
         var server = resolved
         if let args = settingsStore.settings.lsp[sid]?.args { server.arguments = args }
-        statusByLanguage[lang] = "Starting \(resolved.definition.name)…"
+        let key = ServerPoolKey(serverID: sid, root: root)
+        let pool = Self.pool
+        if pool.existingClient(for: key) == nil { statusByLanguage[lang] = "Starting \(resolved.definition.name)…" }
         let box = WeakSelf(self)
         let folders = workspaceFolders
-        let task = Task<LanguageServerClient?, Never> {
+        let c = await pool.client(for: key, holder: self) {
             let c = LanguageServerClient(server: server, rootURL: root, workspaceFolders: folders)
+            let cid = ObjectIdentifier(c)
+            // Events fan out to every window sharing this server.
             await c.setHandlers(
-                onDiagnostics: { url, diags in Task { @MainActor in box.value?.receive(url: url, diagnostics: diags) } },
-                onApplyEdit: { edit in await MainActor.run { box.value?.apply(edit) ?? false } },
-                onLog: { line in Task { @MainActor in box.value?.log(line) } },
-                onExit: { status in Task { @MainActor in box.value?.serverExited(sid, status: status) } },
-                onProgress: { text, done in Task { @MainActor in box.value?.progressText = done ? nil : text } })
+                onDiagnostics: { url, diags in Task { @MainActor in pool.publish(diags, for: url.standardizedFileURL, key: key) } },
+                onApplyEdit: { edit in
+                    await MainActor.run { pool.holders(of: key).first?.apply(edit) ?? box.value?.apply(edit) ?? false }
+                },
+                onLog: { line in Task { @MainActor in for h in pool.holders(of: key) { h.log(line) } } },
+                onExit: { status in Task { @MainActor in pool.clientExited(key, client: cid, status: status) } },
+                onProgress: { text, done in
+                    Task { @MainActor in for h in pool.holders(of: key) { h.progressText = done ? nil : text } }
+                })
             do {
                 try await c.start()
                 return c
             } catch {
-                await MainActor.run {
-                    box.value?.log("[\(sid)] failed to start: \(error.localizedDescription)")
-                    box.value?.statusByLanguage[lang] = "Failed"
-                }
+                box.value?.log("[\(sid)] failed to start: \(error.localizedDescription)")
                 return nil
             }
         }
-        starting[sid] = task
-        let c = await task.value
-        starting[sid] = nil
-        if let c {
-            clients[sid] = c
-            await refreshCaps(sid, c)
-            statusByLanguage[lang] = resolved.definition.name
-            return (sid, c)
+        guard let c else {
+            statusByLanguage[lang] = "Failed"
+            return nil
         }
-        return nil
+        if let existing = clients[sid] { return (sid, existing) }  // raced with another open
+        clients[sid] = c
+        keys[sid] = key
+        await refreshCaps(sid, c)
+        statusByLanguage[lang] = resolved.definition.name
+        syncWorkspaceFolders(sid)
+        return (sid, c)
     }
 
-    private func serverExited(_ sid: String, status: Int32) {
+    final class WeakSelf: @unchecked Sendable { weak var value: LSPCoordinator?; init(_ v: LSPCoordinator) { value = v } }
+
+    /// A shared server sees the union of every sharing window's folders (its root first).
+    private func syncWorkspaceFolders(_ sid: String) {
+        guard let key = keys[sid], let c = clients[sid] else { return }
+        var seen = Set<URL>()
+        var folders: [URL] = []
+        let others = Self.pool.holders(of: key).filter { $0 !== self }
+        for h in [self] + others {
+            for f in h.workspaceFolders where seen.insert(f.standardizedFileURL).inserted { folders.append(f) }
+        }
+        Task { await c.setWorkspaceFolders(folders) }
+    }
+
+    /// Forgets a stopped server and returns the documents that were attached to it.
+    @discardableResult
+    private func detach(_ sid: String) -> [Document] {
         clients[sid] = nil
-        log("[\(sid)] exited with status \(status)")
-        for (id, s) in docServer where s == sid { docServer[id] = nil; openURIs[id] = nil }
-        for (lang, _) in statusByLanguage { statusByLanguage[lang] = statusByLanguage[lang] == nil ? nil : "Stopped" }
+        keys[sid] = nil
+        cachedEncoding[sid] = nil
+        cachedSync[sid] = nil
+        var detached: [Document] = []
+        for (id, s) in docServer where s == sid {
+            docServer[id] = nil
+            openURIs[id] = nil
+            if let d = docs[id]?.doc { detached.append(d) }
+        }
+        return detached
     }
 
     private func log(_ line: String) {
@@ -119,27 +173,33 @@ public final class LSPCoordinator {
         if logLines.count > 2000 { logLines.removeFirst(500) }
     }
 
-    /// Restarts every running server and reopens documents.
+    /// Restarts every server this window uses (shared servers restart for every window) and reopens documents.
     public func restartAll() async {
-        let docsToReopen = docs.values.compactMap(\.doc)
-        await shutdownAll()
-        for d in docsToReopen { documentOpened(d) }
+        let pending = docs.values.compactMap(\.doc).filter { docServer[$0.id] == nil }
+        for key in Array(keys.values) { await Self.pool.restart(key) }  // holders reopen their docs on .restarted
+        for d in pending { documentOpened(d) }
     }
 
+    /// Releases this window's servers. A server no other window uses stops now (and is awaited).
     public func shutdownAll() async {
-        let cs = Array(clients.values)
+        let held = Array(keys.values)
         clients.removeAll()
+        keys.removeAll()
         docServer.removeAll()
         openURIs.removeAll()
-        await withTaskGroup(of: Void.self) { g in for c in cs { g.addTask { await c.shutdown() } } }
+        for key in held {
+            await Self.pool.release(holder: self, key: key) { c, uri in try? await c.didClose(uri: uri) }
+        }
     }
 
     private func enqueue(_ sid: String, _ op: @escaping @Sendable () async -> Void) {
-        let prev = chain[sid]
-        chain[sid] = Task {
-            await prev?.value
-            await op()
-        }
+        guard let key = keys[sid] else { return }
+        Self.pool.enqueue(key, op)
+    }
+
+    private func isOwner(_ doc: Document, _ sid: String, _ url: URL) -> Bool {
+        guard let key = keys[sid] else { return false }
+        return Self.pool.isOwner(url, doc: doc.id, key: key, holder: self)
     }
 
     // MARK: Document sync
@@ -149,18 +209,24 @@ public final class LSPCoordinator {
         guard eligible(doc), let url = doc.url else { return }
         let lang = doc.language.id
         Task { [weak self, weak doc] in
-            guard let self, let doc, let (sid, c) = await self.client(forLanguage: lang) else { return }
+            guard let self, let doc, let (sid, _) = await self.client(forLanguage: lang), let key = self.keys[sid] else { return }
             guard self.openURIs[doc.id] == nil else { return }
             self.docServer[doc.id] = sid
             self.openURIs[doc.id] = url
             let text = doc.editor.buffer.string
             let version = doc.lspVersion
-            self.enqueue(sid) { try? await c.didOpen(uri: url, languageId: lang, version: version, text: text) }
+            let owner = Self.pool.open(url, doc: doc.id, key: key, holder: self) { c in
+                try? await c.didOpen(uri: url, languageId: lang, version: version, text: text)
+            }
+            // Another window already has this file open on the shared server: show its diagnostics.
+            if !owner, let diags = Self.pool.cachedPayload(for: url.standardizedFileURL, key: key) {
+                self.receive(url: url, diagnostics: diags)
+            }
         }
     }
 
     public func documentChanged(_ doc: Document, change: EditorChange) {
-        guard let sid = docServer[doc.id], let c = clients[sid], let url = openURIs[doc.id] else { return }
+        guard let sid = docServer[doc.id], let c = clients[sid], let url = openURIs[doc.id], isOwner(doc, sid, url) else { return }
         let version = doc.lspVersion
         let enc = cachedEncoding[sid] ?? .utf16
         let fullSync = cachedSync[sid] == .full
@@ -181,17 +247,19 @@ public final class LSPCoordinator {
     }
 
     public func documentSaved(_ doc: Document) {
-        guard let sid = docServer[doc.id], let c = clients[sid], let url = openURIs[doc.id] else { return }
+        guard let sid = docServer[doc.id], let c = clients[sid], let url = openURIs[doc.id], isOwner(doc, sid, url) else { return }
         let text = doc.editor.buffer.string
         enqueue(sid) { try? await c.didSave(uri: url, text: text) }
     }
 
     public func documentClosed(_ doc: Document, url: URL? = nil) {
         docs[doc.id] = nil
-        guard let sid = docServer[doc.id], let c = clients[sid], let u = url ?? openURIs[doc.id] else { return }
+        guard let sid = docServer[doc.id], let key = keys[sid], let opened = openURIs[doc.id] else { return }
+        let u = url ?? opened
         docServer[doc.id] = nil
         openURIs[doc.id] = nil
-        enqueue(sid) { try? await c.didClose(uri: u) }
+        // Bookkeeping is by the URI the server was told about; didClose uses the caller's URL as before.
+        Self.pool.close(opened, doc: doc.id, key: key, holder: self) { c in try? await c.didClose(uri: u) }
     }
 
     @ObservationIgnored private var cachedEncoding: [String: PositionEncoding] = [:]
@@ -207,6 +275,7 @@ public final class LSPCoordinator {
     private func receive(url: URL, diagnostics: [Diagnostic]) {
         let key = url.standardizedFileURL
         allDiagnostics[key] = diagnostics.isEmpty ? nil : diagnostics
+        updateCounts(key, diagnostics)
         for w in docs.values {
             guard let d = w.doc, d.url?.standardizedFileURL == key else { continue }
             let enc = docServer[d.id].flatMap { cachedEncoding[$0] } ?? .utf16
@@ -227,8 +296,20 @@ public final class LSPCoordinator {
         }
     }
 
-    public var errorCount: Int { allDiagnostics.values.reduce(0) { $0 + $1.filter { ($0.severity ?? .error) == .error }.count } }
-    public var warningCount: Int { allDiagnostics.values.reduce(0) { $0 + $1.filter { $0.severity == .warning }.count } }
+    private func updateCounts(_ url: URL, _ diagnostics: [Diagnostic]) {
+        var e = 0, w = 0
+        for d in diagnostics {
+            switch d.severity ?? .error {
+            case .error: e += 1
+            case .warning: w += 1
+            default: break
+            }
+        }
+        let old = diagnosticCounts[url] ?? (0, 0)
+        diagnosticCounts[url] = (e == 0 && w == 0) ? nil : (e, w)
+        if old.errors != e { errorCount += e - old.errors }
+        if old.warnings != w { warningCount += w - old.warnings }
+    }
 
     // MARK: Position conversion
 
@@ -254,7 +335,7 @@ public final class LSPCoordinator {
     private func ready(_ doc: Document) async -> (LanguageServerClient, URL, PositionEncoding)? {
         guard let sid = docServer[doc.id], let c = clients[sid], let url = openURIs[doc.id] else { return nil }
         if cachedEncoding[sid] == nil { await refreshCaps(sid, c) }
-        await chain[sid]?.value   // make sure pending edits reached the server
+        if let key = keys[sid] { await Self.pool.drain(key) }   // make sure pending edits reached the server
         return (c, url, cachedEncoding[sid] ?? .utf16)
     }
 
@@ -404,5 +485,41 @@ public final class LSPCoordinator {
             applyTextEdits(entry.edits, to: doc, encoding: encoding(for: doc))
         }
         return ok
+    }
+}
+
+// MARK: - Shared server pool events
+
+extension LSPCoordinator: ServerPoolHolder {
+    public typealias Payload = [Diagnostic]
+
+    public func serverPool(_ key: ServerPoolKey, didStop reason: ServerPoolStopReason) {
+        let sid = key.serverID
+        guard keys[sid] == key else { return }
+        let detached = detach(sid)
+        switch reason {
+        case .exited(let status):
+            log("[\(sid)] exited with status \(status)")
+            for (lang, _) in statusByLanguage { statusByLanguage[lang] = statusByLanguage[lang] == nil ? nil : "Stopped" }
+        case .idle:
+            log("[\(sid)] stopped (no open documents)")
+            for (lang, s) in languageServer where s == sid && statusByLanguage[lang] != nil { statusByLanguage[lang] = "Stopped" }
+        case .restarted:
+            for d in detached { documentOpened(d) }
+        }
+    }
+
+    public func serverPool(_ key: ServerPoolKey, didTransfer uri: URL, to docID: UUID) {
+        let sid = key.serverID
+        guard keys[sid] == key, let c = clients[sid], let doc = docs[docID]?.doc, let url = openURIs[docID] else { return }
+        // This window's copy now owns sync for the file: (re)open it with this buffer's contents.
+        let text = doc.editor.buffer.string
+        let version = doc.lspVersion
+        let lang = doc.language.id
+        enqueue(sid) { try? await c.didOpen(uri: url, languageId: lang, version: version, text: text) }
+    }
+
+    public func serverPool(_ key: ServerPoolKey, didPublish payload: [Diagnostic], for uri: URL) {
+        receive(url: uri, diagnostics: payload)
     }
 }

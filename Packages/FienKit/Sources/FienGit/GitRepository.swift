@@ -62,6 +62,69 @@ public actor GitRepository {
         return nil
     }
 
+    /// HEAD commit and branch. Read straight from `.git` files (no process) when possible;
+    /// falls back to git for unusual layouts (e.g. reftable).
+    public struct HeadState: Sendable, Equatable {
+        /// Full commit id at HEAD; nil for an unborn branch (no commits yet).
+        public var oid: String?
+        /// Branch name, or the short SHA when detached.
+        public var branch: String?
+        public init(oid: String?, branch: String?) { self.oid = oid; self.branch = branch }
+    }
+
+    public func headState() async -> HeadState {
+        if let s = Self.readHeadFromFiles(root: root) { return s }
+        let branch = await currentBranch()
+        var oid: String?
+        if let out = try? await GitRunner.run(["rev-parse", "-q", "--verify", "HEAD"], in: root), out.status == 0 {
+            let v = out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !v.isEmpty { oid = v }
+        }
+        return HeadState(oid: oid, branch: branch)
+    }
+
+    /// Parses `.git/HEAD` and the ref it points to (loose ref or packed-refs). nil when the
+    /// layout isn't understood.
+    static func readHeadFromFiles(root: URL) -> HeadState? {
+        func read(_ path: String) -> String? {
+            (try? String(contentsOfFile: path, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let rootPath = root.path
+        let dotGit = rootPath + "/.git"
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dotGit, isDirectory: &isDir) else { return nil }
+        var gitDir = dotGit
+        if !isDir.boolValue {
+            guard let txt = read(dotGit), txt.hasPrefix("gitdir:") else { return nil }
+            let p = txt.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespaces)
+            gitDir = p.hasPrefix("/") ? p : rootPath + "/" + p
+        }
+        var commonDir = gitDir
+        if let c = read(gitDir + "/commondir"), !c.isEmpty {
+            commonDir = c.hasPrefix("/") ? c : gitDir + "/" + c
+        }
+        guard let head = read(gitDir + "/HEAD"), !head.isEmpty else { return nil }
+        guard head.hasPrefix("ref:") else {
+            guard head.count >= 40, head.allSatisfy(\.isHexDigit) else { return nil }
+            return HeadState(oid: head, branch: String(head.prefix(7)))
+        }
+        let ref = head.dropFirst(4).trimmingCharacters(in: .whitespaces)
+        if FileManager.default.fileExists(atPath: commonDir + "/reftable") { return nil }
+        let branch = ref.hasPrefix("refs/heads/") ? String(ref.dropFirst("refs/heads/".count)) : ref
+        for dir in [gitDir, commonDir] {
+            if let oid = read(dir + "/" + ref), !oid.isEmpty, oid.allSatisfy(\.isHexDigit) {
+                return HeadState(oid: oid, branch: branch)
+            }
+        }
+        if let packed = read(commonDir + "/packed-refs") {
+            for line in packed.split(separator: "\n") where !line.hasPrefix("#") && !line.hasPrefix("^") {
+                let parts = line.split(separator: " ", maxSplits: 1)
+                if parts.count == 2, parts[1] == ref { return HeadState(oid: String(parts[0]), branch: branch) }
+            }
+        }
+        return HeadState(oid: nil, branch: branch)   // unborn branch
+    }
+
     /// Content of `relativePath` at HEAD (UTF-8, lossy). nil if the path is not in HEAD
     /// (new file, or no commits yet). Throws only if git can't be run.
     public func headContent(relativePath: String) async throws -> String? {

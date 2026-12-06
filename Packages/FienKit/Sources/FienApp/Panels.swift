@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import FienTheme
 import WebKit
 import FienEditor
 import FienLSP
@@ -30,7 +31,7 @@ struct PanelContainer: View {
             HStack(spacing: 2) {
                 ForEach(PanelKind.allCases) { k in
                     Button { controller.togglePanel(k, show: true) } label: {
-                        Text(k.title).font(.system(size: 11, weight: k == kind ? .semibold : .regular))
+                        Text(k.title).font(.ui(11, weight: k == kind ? .semibold : .regular))
                             .padding(.horizontal, 8).padding(.vertical, 3)
                             .background(k == kind ? colors.selection.opacity(0.6) : .clear, in: Capsule())
                     }.buttonStyle(.plain)
@@ -51,7 +52,7 @@ struct PanelContainer: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(height: controller.ui.panelHeight)
-        .background(colors.tabBar)
+        .background(colors.panel)
     }
 }
 
@@ -113,12 +114,12 @@ struct ProblemsPanel: View {
                                 if let s = d.source { Text(s).foregroundStyle(.secondary) }
                                 Text("[\(d.range.start.line + 1):\(d.range.start.character + 1)]").foregroundStyle(.secondary).monospaced()
                             }
-                            .font(.system(size: 12))
+                            .font(.ui(12))
                             .contentShape(Rectangle())
                             .onTapGesture { controller.navigate(to: Location(uri: DocumentURI.string(from: url), range: d.range)) }
                         }
                     } header: {
-                        Text(ws.displayPath(for: url)).font(.system(size: 11, weight: .semibold))
+                        Text(ws.displayPath(for: url)).font(.ui(11, weight: .semibold))
                     }
                 }
             }

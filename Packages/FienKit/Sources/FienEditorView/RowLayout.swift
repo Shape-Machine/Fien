@@ -6,8 +6,6 @@ import FienTheme
 
 /// Layout of one visual row (a whole line, or one wrapped segment of it).
 final class RowLayout {
-    let line: Int
-    let subrow: Int
     let byteStart: Int        // byte column within the line
     let byteEnd: Int          // exclusive
     let xOffset: CGFloat      // continuation indent
@@ -20,9 +18,7 @@ final class RowLayout {
     let truncated: Bool
     let displayColumns: [Int32]   // display column at each byte (for whitespace/indent guides)
 
-    init(line: Int, subrow: Int, byteStart: Int, byteEnd: Int, xOffset: CGFloat, ctLine: CTLine, byteToU16: [Int32], u16ToByte: [Int32], truncated: Bool, displayColumns: [Int32]) {
-        self.line = line
-        self.subrow = subrow
+    init(byteStart: Int, byteEnd: Int, xOffset: CGFloat, ctLine: CTLine, byteToU16: [Int32], u16ToByte: [Int32], truncated: Bool, displayColumns: [Int32]) {
         self.byteStart = byteStart
         self.byteEnd = byteEnd
         self.xOffset = xOffset
@@ -53,46 +49,120 @@ final class RowLayout {
     }
 }
 
-struct RowKey: Hashable {
-    let line: Int
-    let subrow: Int
-}
-
-struct RowValidation: Equatable {
+/// Content address of a row layout. Everything that affects the built CTLine is in here
+/// (font/theme changes go through `invalidateAll`), and nothing that merely positions the row
+/// (line index, absolute buffer offsets), so rows survive edits elsewhere and line-number shifts.
+struct RowContentKey: Hashable {
     let bytesHash: Int
-    let spansHash: Int
+    let lineLength: Int
     let start: Int
     let end: Int
-    let generation: Int
+    let xOffset: CGFloat
+    let tabSize: Int
+    /// Hash of the spans clipped to the row, relative to the row start.
+    let spansHash: Int
+}
+
+/// Geometry address: same as `RowContentKey` without spans. Glyph advances can depend on spans
+/// (bold/italic fonts), so geometry lookups prefer the layout last drawn for these bytes.
+struct RowGeometryKey: Hashable {
+    let bytesHash: Int
+    let lineLength: Int
+    let start: Int
+    let end: Int
+    let xOffset: CGFloat
+    let tabSize: Int
 }
 
 /// Builds and caches row layouts.
 @MainActor
 final class RowLayoutCache {
-    private var entries: [RowKey: (RowValidation, RowLayout)] = [:]
+    // Two-generation cache: lookups hit `current` then `previous` (promoting); when `current`
+    // fills up it becomes `previous`. Approximates LRU with bounded memory (<= 2 * half).
+    private var current: [RowContentKey: RowLayout] = [:]
+    private var previous: [RowContentKey: RowLayout] = [:]
+    private var geometry: [RowGeometryKey: RowLayout] = [:]
+    private var previousGeometry: [RowGeometryKey: RowLayout] = [:]
     var generation = 0
     static let maxRowBytes = 24 * 1024
+    static let generationCapacity = 3000
+    /// Number of CTLine builds performed (test hook).
+    private(set) var buildCount = 0
+
+    var count: Int { current.count + previous.count }
 
     func invalidateAll() {
-        entries.removeAll(keepingCapacity: true)
+        current.removeAll(keepingCapacity: true)
+        previous.removeAll()
+        geometry.removeAll(keepingCapacity: true)
+        previousGeometry.removeAll()
         generation += 1
     }
 
-    func layout(line: Int, subrow: Int, bytes: [UInt8], bytesHash: Int, start: Int, end: Int, xOffset: CGFloat,
-                spans: [HighlightSpan], lineStartOffset: Int, metrics: FontMetrics, theme: Theme, tabSize: Int) -> RowLayout {
+    static func spansHash(_ spans: [HighlightSpan], rowStart: Int, rowEnd: Int) -> Int {
         var hasher = Hasher()
-        for s in spans { hasher.combine(s) }
-        let v = RowValidation(bytesHash: bytesHash, spansHash: hasher.finalize(), start: start, end: end, generation: generation)
-        let key = RowKey(line: line, subrow: subrow)
-        if let (val, layout) = entries[key], val == v { return layout }
-        let layout = RowLayoutCache.build(line: line, subrow: subrow, bytes: bytes, start: start, end: end, xOffset: xOffset,
+        for s in spans {
+            let lo = max(s.range.lowerBound, rowStart), hi = min(s.range.upperBound, rowEnd)
+            guard lo < hi else { continue }
+            hasher.combine(lo - rowStart)
+            hasher.combine(hi - rowStart)
+            hasher.combine(s.capture)
+        }
+        return hasher.finalize()
+    }
+
+    private func lookup(_ key: RowContentKey) -> RowLayout? {
+        if let l = current[key] { return l }
+        if let l = previous.removeValue(forKey: key) { insert(key, l); return l }
+        return nil
+    }
+
+    private func insert(_ key: RowContentKey, _ layout: RowLayout) {
+        if current.count >= RowLayoutCache.generationCapacity {
+            previous = current
+            current = [:]
+            current.reserveCapacity(RowLayoutCache.generationCapacity)
+        }
+        current[key] = layout
+    }
+
+    private func setGeometry(_ key: RowGeometryKey, _ layout: RowLayout) {
+        if geometry[key] === layout { return }
+        if geometry.count >= RowLayoutCache.generationCapacity {
+            previousGeometry = geometry
+            geometry = [:]
+        }
+        geometry[key] = layout
+    }
+
+    /// Layout for drawing (with syntax colors).
+    func layout(bytes: [UInt8], bytesHash: Int, start: Int, end: Int, xOffset: CGFloat,
+                spans: [HighlightSpan], lineStartOffset: Int, metrics: FontMetrics, theme: Theme, tabSize: Int) -> RowLayout {
+        let sh = RowLayoutCache.spansHash(spans, rowStart: lineStartOffset + start, rowEnd: lineStartOffset + end)
+        let key = RowContentKey(bytesHash: bytesHash, lineLength: bytes.count, start: start, end: end, xOffset: xOffset, tabSize: tabSize, spansHash: sh)
+        let gkey = RowGeometryKey(bytesHash: bytesHash, lineLength: bytes.count, start: start, end: end, xOffset: xOffset, tabSize: tabSize)
+        if let l = lookup(key) { setGeometry(gkey, l); return l }
+        buildCount += 1
+        let layout = RowLayoutCache.build(bytes: bytes, start: start, end: end, xOffset: xOffset,
                                           spans: spans, lineStartOffset: lineStartOffset, metrics: metrics, theme: theme, tabSize: tabSize)
-        if entries.count > 6000 { entries.removeAll(keepingCapacity: true) }
-        entries[key] = (v, layout)
+        insert(key, layout)
+        setGeometry(gkey, layout)
         return layout
     }
 
-    static func build(line: Int, subrow: Int, bytes: [UInt8], start: Int, end rawEnd: Int, xOffset: CGFloat,
+    /// Layout for geometry queries (caret, hit testing): reuses whatever layout was last
+    /// used for these bytes (normally the drawn, highlighted one). On a miss it builds with
+    /// `spans()` (the line's highlights, so the next draw is a hit and bold/italic advances match).
+    func geometryLayout(bytes: [UInt8], bytesHash: Int, start: Int, end: Int, xOffset: CGFloat, lineStartOffset: Int,
+                        spans: () -> [HighlightSpan], metrics: FontMetrics, theme: Theme, tabSize: Int) -> RowLayout {
+        let gkey = RowGeometryKey(bytesHash: bytesHash, lineLength: bytes.count, start: start, end: end, xOffset: xOffset, tabSize: tabSize)
+        if let l = geometry[gkey] { return l }
+        if let l = previousGeometry.removeValue(forKey: gkey) { setGeometry(gkey, l); return l }
+        return layout(bytes: bytes, bytesHash: bytesHash, start: start, end: end, xOffset: xOffset, spans: spans(),
+                      lineStartOffset: lineStartOffset, metrics: metrics, theme: theme, tabSize: tabSize)
+    }
+
+    static func build(bytes: [UInt8], start: Int, end rawEnd: Int, xOffset: CGFloat,
                       spans: [HighlightSpan], lineStartOffset: Int, metrics: FontMetrics, theme: Theme, tabSize: Int) -> RowLayout {
         let truncated = rawEnd - start > maxRowBytes
         var end = truncated ? start + maxRowBytes : rawEnd
@@ -175,7 +245,7 @@ final class RowLayoutCache {
             attr.addAttribute(.foregroundColor, value: theme.gutterForeground.nsColor, range: NSRange(location: u16.count, length: 2))
         }
         let ct = CTLineCreateWithAttributedString(attr)
-        return RowLayout(line: line, subrow: subrow, byteStart: start, byteEnd: end, xOffset: xOffset, ctLine: ct,
+        return RowLayout(byteStart: start, byteEnd: end, xOffset: xOffset, ctLine: ct,
                          byteToU16: byteToU16, u16ToByte: u16ToByte, truncated: truncated, displayColumns: displayCols)
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import FienTheme
 
 /// A small icon-style toggle used for regex / case / whole-word / in-selection options.
 struct OptionToggle: View {
@@ -33,7 +34,7 @@ struct OptionToggle: View {
                 case .text(let s):
                     Text(s).font(.system(size: 11, weight: .semibold, design: .monospaced))
                 case .symbol(let name):
-                    Image(systemName: name).font(.system(size: 11, weight: .medium))
+                    Image(systemName: name).font(.ui(11, weight: .medium))
                 }
             }
             .frame(width: 22, height: 18)
@@ -61,7 +62,7 @@ struct IconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .medium))
+                .font(.ui(11, weight: .medium))
                 .frame(width: 20, height: 18)
                 .contentShape(Rectangle())
         }

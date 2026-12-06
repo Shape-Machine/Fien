@@ -56,6 +56,48 @@ public enum ThemeColorKey: String, CaseIterable, Sendable {
     case gitAdded, gitModified, gitDeleted, accent
 }
 
+/// Interface ("workbench") colors a theme may define for the window around the editor. Unlike
+/// `ThemeColorKey` these have no derived fallback: a missing one means "derive it in the UI".
+public enum WorkbenchColor: String, CaseIterable, Sendable {
+    case sidebarBackground, sidebarForeground, sidebarBorder
+    case tabBarBackground, activeTabBackground, activeTabForeground, inactiveTabBackground, inactiveTabForeground, tabBorder
+    case statusBarBackground, statusBarForeground, statusBarBorder
+    case panelBackground, panelBorder
+    case listActiveSelectionBackground, listActiveSelectionForeground, listInactiveSelectionBackground, listHoverBackground
+    case widgetBackground, inputBackground, inputBorder, border, descriptionForeground, badgeBackground, badgeForeground
+
+    /// VS Code color ids, most specific first.
+    public var vscodeKeys: [String] {
+        switch self {
+        case .sidebarBackground: ["sideBar.background"]
+        case .sidebarForeground: ["sideBar.foreground", "foreground"]
+        case .sidebarBorder: ["sideBar.border", "panel.border"]
+        case .tabBarBackground: ["editorGroupHeader.tabsBackground", "tab.inactiveBackground"]
+        case .activeTabBackground: ["tab.activeBackground"]
+        case .activeTabForeground: ["tab.activeForeground"]
+        case .inactiveTabBackground: ["tab.inactiveBackground"]
+        case .inactiveTabForeground: ["tab.inactiveForeground"]
+        case .tabBorder: ["editorGroupHeader.tabsBorder", "tab.border"]
+        case .statusBarBackground: ["statusBar.background"]
+        case .statusBarForeground: ["statusBar.foreground"]
+        case .statusBarBorder: ["statusBar.border"]
+        case .panelBackground: ["panel.background"]
+        case .panelBorder: ["panel.border"]
+        case .listActiveSelectionBackground: ["list.activeSelectionBackground"]
+        case .listActiveSelectionForeground: ["list.activeSelectionForeground"]
+        case .listInactiveSelectionBackground: ["list.inactiveSelectionBackground"]
+        case .listHoverBackground: ["list.hoverBackground"]
+        case .widgetBackground: ["quickInput.background", "editorWidget.background"]
+        case .inputBackground: ["input.background"]
+        case .inputBorder: ["input.border"]
+        case .border: ["panel.border", "sideBar.border", "editorGroup.border"]
+        case .descriptionForeground: ["descriptionForeground"]
+        case .badgeBackground: ["badge.background"]
+        case .badgeForeground: ["badge.foreground"]
+        }
+    }
+}
+
 public enum ThemeError: Error, Sendable, Equatable, CustomStringConvertible {
     case invalidFormat(String)
     case unsupportedFileType(String)
@@ -107,11 +149,15 @@ public struct Theme: Sendable, Identifiable {
     /// Token rules in theme order (later rules win specificity ties).
     public let rules: [ThemeRule]
 
+    /// Interface colors the theme defines (only those it defines).
+    public let workbench: [WorkbenchColor: ThemeColor]
+
     private let cache: StyleCache
 
     /// Builds a theme from a (possibly partial) set of UI colors; missing colors are derived from
     /// `background` / `foreground`. If `isDark` is nil it is inferred from background luminance.
-    public init(name: String, isDark: Bool? = nil, colors: [ThemeColorKey: ThemeColor], rules: [ThemeRule]) {
+    public init(name: String, isDark: Bool? = nil, colors: [ThemeColorKey: ThemeColor], rules: [ThemeRule],
+                workbench: [WorkbenchColor: ThemeColor] = [:]) {
         let dark = isDark ?? (colors[.background].map { $0.luminance < 0.4 } ?? true)
         let c = ThemeFallbacks.complete(colors, isDark: dark)
         self.name = name
@@ -144,6 +190,7 @@ public struct Theme: Sendable, Identifiable {
         gitDeleted = c[.gitDeleted]!
         accent = c[.accent]!
         self.rules = rules
+        self.workbench = workbench
         self.cache = StyleCache()
     }
 
@@ -152,8 +199,12 @@ public struct Theme: Sendable, Identifiable {
     public func renamed(_ newName: String, isDark dark: Bool? = nil) -> Theme {
         var colors: [ThemeColorKey: ThemeColor] = [:]
         for k in ThemeColorKey.allCases { colors[k] = color(k) }
-        return Theme(name: newName, isDark: dark ?? isDark, colors: colors, rules: rules)
+        return Theme(name: newName, isDark: dark ?? isDark, colors: colors, rules: rules, workbench: workbench)
     }
+
+    /// True when both values come from the same load of the same theme (copies share their style
+    /// cache). Lets callers skip a re-render when a lookup hands back the theme already in use.
+    public func isSameInstance(as other: Theme) -> Bool { cache === other.cache }
 
     /// Returns the UI color for a slot.
     public func color(_ key: ThemeColorKey) -> ThemeColor {

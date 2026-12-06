@@ -622,13 +622,30 @@ struct SymbolsResult: Decodable {
     init(from decoder: any Decoder) throws {
         let c = try decoder.singleValueContainer()
         if c.decodeNil() { symbols = []; isHierarchical = false; return }
-        let raw = (try? c.decode([JSONValue].self)) ?? []
-        if raw.contains(where: { $0["location"] != nil }) {
-            symbols = raw.compactMap { try? $0.decode(SymbolInformation.self) }.map(Symbol.init)
+        // Decode each element once, typed, in place (no JSONValue round trip).
+        let raw = (try? c.decode([SymbolElement].self)) ?? []
+        if raw.contains(where: \.hasLocation) {
+            symbols = raw.compactMap(\.information).map(Symbol.init)
             isHierarchical = false
         } else {
-            symbols = raw.compactMap { try? $0.decode(DocumentSymbol.self) }.map(Symbol.init)
+            symbols = raw.compactMap(\.document).map(Symbol.init)
             isHierarchical = true
+        }
+    }
+
+    /// One array element: `SymbolInformation`/`WorkspaceSymbol` (has `location`) or `DocumentSymbol`.
+    struct SymbolElement: Decodable {
+        var hasLocation = false
+        var information: SymbolInformation?
+        var document: DocumentSymbol?
+        init(from decoder: any Decoder) throws {
+            guard let k = try? decoder.container(keyedBy: AnyKey.self) else { return }
+            if k.contains(AnyKey("location")) {
+                hasLocation = true
+                information = try? SymbolInformation(from: decoder)
+            } else {
+                document = try? DocumentSymbol(from: decoder)
+            }
         }
     }
 

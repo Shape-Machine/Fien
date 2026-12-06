@@ -38,8 +38,8 @@ extension WorkspaceWindowController {
                 self.requestSignatureHelp(trigger: nil)
             }
             if c.isVisible {
+                // Plain typing is refiltered by the popup's own selection observer.
                 if let caps, caps.completionTriggerCharacters.contains(ch) { self.triggerCompletion(character: ch, view: v) }
-                else { c.refilter() }
                 return
             }
             guard settings.completionAutoTrigger, !v.editor.isLargeFile else { return }

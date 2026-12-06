@@ -1,4 +1,5 @@
 import SwiftUI
+import FienTheme
 
 /// The inline find / replace bar shown at the top of the editor area.
 public struct FindBarView: View {
@@ -38,7 +39,7 @@ public struct FindBarView: View {
                 model.showReplace.toggle()
             } label: {
                 Image(systemName: model.showReplace ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.ui(10, weight: .semibold))
                     .frame(width: 14, height: 18)
                     .contentShape(Rectangle())
             }
@@ -48,7 +49,7 @@ public struct FindBarView: View {
 
             FieldBox(isError: model.errorText != nil) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
+                    .font(.ui(11))
                     .foregroundStyle(.tertiary)
                 TextField("Find", text: $model.query)
                     .textFieldStyle(.plain)
@@ -64,7 +65,7 @@ public struct FindBarView: View {
             .frame(minWidth: 180, maxWidth: 420)
 
             Text(model.statusText)
-                .font(.system(size: 11).monospacedDigit())
+                .font(.ui(11).monospacedDigit())
                 .foregroundStyle(model.errorText != nil || (model.matches.isEmpty && !model.query.isEmpty && !model.isSearching) ? Color.red : Color.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -89,7 +90,7 @@ public struct FindBarView: View {
             Color.clear.frame(width: 14, height: 1)
             FieldBox {
                 Image(systemName: "arrow.2.squarepath")
-                    .font(.system(size: 10))
+                    .font(.ui(10))
                     .foregroundStyle(.tertiary)
                 TextField(model.isRegex ? "Replace ($1, \\n)" : "Replace", text: $model.replacement)
                     .textFieldStyle(.plain)

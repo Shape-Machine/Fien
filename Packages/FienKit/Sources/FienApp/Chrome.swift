@@ -1,7 +1,9 @@
 import AppKit
 import SwiftUI
+import FienTheme
 import FienGit
 import FienWorkspace
+import FienIntelUI
 
 // MARK: Sidebar
 
@@ -12,6 +14,12 @@ struct SidebarView: View {
     @State private var renameText = ""
     @FocusState private var listFocused: Bool
 
+    /// The file row height: the setting, but never shorter than the interface font needs.
+    private var rowHeight: CGFloat {
+        let wanted = CGFloat(min(max(controller.workspace.settings.sidebarRowHeight, 16), 44))
+        return max(wanted, ceil(13 * InterfaceFont.shared.scale * 1.25) + 2)
+    }
+
     var body: some View {
         let ws = controller.workspace
         Group {
@@ -21,22 +29,34 @@ struct SidebarView: View {
                         let tree = folder.tree
                         let _ = tree.generation
                         Section {
+                            folderHeader(folder, ws: ws)
+                                .foregroundStyle(.secondary)
+                                .frame(height: rowHeight)
+                                .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 8))
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .selectionDisabled()
                             if tree.root.children?.isEmpty == true {
-                                Text("Empty folder").foregroundStyle(.tertiary).font(.callout)
+                                Text("Empty folder").foregroundStyle(.tertiary).font(.ui(12)).listRowSeparator(.hidden)
                             }
                             ForEach(tree.visibleRows(), id: \.node.id) { row in
                                 FileRow(node: row.node, depth: row.depth, tree: tree,
                                         isRenaming: renaming == row.node.url, renameText: $renameText,
                                         commitRename: { commitRename(row.node, tree) })
+                                    .frame(height: rowHeight)
+                                    .listRowInsets(EdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 8))
+                                    .listRowSeparator(.hidden)
+                                    .listRowBackground(Color.clear)
                                     .tag(row.node.url)
                                     .contextMenu { menu(for: row.node, tree: tree) }
                             }
-                        } header: {
-                            folderHeader(folder, ws: ws)
                         }
+                        .listSectionSeparator(.hidden)
                     }
                 }
-                .listStyle(.sidebar)
+                .listStyle(.plain)
+                .environment(\.defaultMinListRowHeight, rowHeight)
+                .font(.ui(13))
                 .scrollContentBackground(.hidden)
                 .focused($listFocused)
                 .onChange(of: selection) { _, url in
@@ -88,9 +108,9 @@ struct SidebarView: View {
 
     private func folderHeader(_ folder: ProjectFolder, ws: Workspace) -> some View {
         HStack(spacing: 4) {
-            Text(folder.name)
+            Text(folder.name).font(.ui(11, weight: .semibold))
             if let branch = folder.git.branch {
-                Text(branch).foregroundStyle(.tertiary).fontWeight(.regular)
+                Text(branch).foregroundStyle(.tertiary).font(.ui(11))
             }
         }
         .help(folder.url.path)
@@ -208,7 +228,7 @@ private struct FileRow: View {
         HStack(spacing: 4) {
             if node.isDirectory {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
+                    .font(.ui(9, weight: .semibold))
                     .rotationEffect(.degrees(node.isExpanded ? 90 : 0))
                     .frame(width: 12)
                     .contentShape(Rectangle())
@@ -217,13 +237,14 @@ private struct FileRow: View {
                 Spacer().frame(width: 12)
             }
             Image(systemName: node.isDirectory ? (node.isExpanded ? "folder.fill" : "folder") : icon(for: node.name))
-                .font(.system(size: 12))
+                .font(.ui(12))
                 .foregroundStyle(node.isDirectory ? Color.accentColor : .secondary)
                 .frame(width: 16)
             if isRenaming {
-                TextField("", text: $renameText).onSubmit(commitRename).textFieldStyle(.roundedBorder)
+                TextField("", text: $renameText).font(.ui(13)).onSubmit(commitRename).textFieldStyle(.roundedBorder)
             } else {
                 Text(node.name)
+                    .font(.ui(13))
                     .lineLimit(1)
                     .foregroundStyle(color)
                     .opacity(node.isIgnored ? 0.5 : 1)
@@ -333,8 +354,8 @@ struct FloatingStatus: View {
                 if let e = editor {
                     let sel = e.selections
                     let head = sel.primary.head
-                    let line = e.buffer.line(at: head)
-                    let col = TextUnicode.displayColumn(ofByte: head - e.buffer.lineStart(line), in: e.buffer.lineBytes(line), tabSize: e.config.tabSize) + 1
+                    let (line1, col) = CaretPosition.lineColumn(of: head, in: e.buffer, tabSize: e.config.tabSize)
+                    let line = line1 - 1
                     item({ controller.showPalette(.line) }) {
                         if sel.count > 1 {
                             Text("\(sel.count) selections")
@@ -359,7 +380,7 @@ struct FloatingStatus: View {
                     if d.isMapped { Text("Large File").foregroundStyle(.orange) }
                 }
             }
-            .font(.system(size: 11).monospacedDigit())
+            .font(.ui(11).monospacedDigit())
             .foregroundStyle(colors.secondary)
             .fixedSize()
             .padding(.horizontal, 12)

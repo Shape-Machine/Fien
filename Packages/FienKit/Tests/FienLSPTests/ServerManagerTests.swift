@@ -81,6 +81,9 @@ func makeFakeExecutable(at url: URL, script: String = "#!/bin/sh\necho fake\n") 
         #expect(r?.environment["PATH"]?.hasPrefix(bin.path) == true)
 
         try makeFakeExecutable(at: bin.appending(path: "alpha-ls"))
+        // Resolutions are cached; a new install outside Fien is picked up after invalidation (or TTL).
+        #expect(await m.resolve(languageId: "alang")?.definition.id == "beta")
+        await m.invalidateResolutions()
         let r2 = await m.resolve(languageId: "alang")
         #expect(r2?.definition.id == "alpha")
         #expect(r2?.arguments == ["--stdio"])
@@ -192,6 +195,7 @@ func makeFakeExecutable(at url: URL, script: String = "#!/bin/sh\necho fake\n") 
         let m = ServerManager(installRoot: tmp, searchPath: [bin.path], useLoginShellPath: false, useXcrun: false)
         #expect(await m.resolve(languageId: "c")?.definition.id == "sourcekit-lsp")
         try makeFakeExecutable(at: bin.appending(path: "clangd"))
+        await m.invalidateResolutions()
         #expect(await m.resolve(languageId: "c")?.definition.id == "clangd")
         #expect(await m.resolve(languageId: "swift")?.definition.id == "sourcekit-lsp")
     }

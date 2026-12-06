@@ -130,11 +130,16 @@ struct LocationsResult: Decodable {
         if c.decodeNil() { locations = []; return }
         if let one = try? c.decode(Location.self) { locations = [one]; return }
         if let link = try? c.decode(LocationLink.self) { locations = [link.location]; return }
-        let items = (try? c.decode([JSONValue].self)) ?? []
-        locations = items.compactMap { v in
-            if let l = try? v.decode(Location.self) { return l }
-            if let l = try? v.decode(LocationLink.self) { return l.location }
-            return nil
+        // Decode elements in place (no JSONValue round trip); undecodable elements are dropped.
+        let items = (try? c.decode([LocationOrLink].self)) ?? []
+        locations = items.compactMap(\.location)
+    }
+
+    /// One element of a `Location[] | LocationLink[]` array; never throws.
+    struct LocationOrLink: Decodable {
+        var location: Location?
+        init(from decoder: any Decoder) throws {
+            location = (try? Location(from: decoder)) ?? (try? LocationLink(from: decoder))?.location
         }
     }
 }

@@ -6,8 +6,10 @@ import Foundation
 /// between the main actor and background highlighters. User themes are loaded lazily and cached by
 /// file path + modification date, so edits on disk are picked up on the next lookup.
 public final class ThemeLibrary: @unchecked Sendable {
-    public static let builtInDarkName = "Fien Dark"
-    public static let builtInLightName = "Fien Light"
+    public static let builtInDarkName = "GitHub Dark Default"
+    public static let builtInLightName = "GitHub Light Default"
+    /// Names of themes Fien used to ship, mapped to the built-in that replaced them (old settings keep working).
+    static let legacyNames = ["Fien Dark": builtInDarkName, "Fien Light": builtInLightName]
 
     public static let builtInDark: Theme = loadBuiltIn(BuiltInThemeSource.dark, name: builtInDarkName)
     public static let builtInLight: Theme = loadBuiltIn(BuiltInThemeSource.light, name: builtInLightName)
@@ -29,6 +31,12 @@ public final class ThemeLibrary: @unchecked Sendable {
 
     private let lock = NSLock()
     private var fileCache: [String: CachedFile] = [:]
+    /// The last full scan of the themes folder. Lookups within `scanInterval` reuse it instead of
+    /// listing the folder and decoding every package manifest again; `reload()` drops it.
+    private var lastScan: (at: Date, themes: [Theme])?
+    var scanInterval: TimeInterval = 2
+    /// Number of folder scans so far (tests).
+    private(set) var scanCount = 0
 
     public init(userThemesDirectory: URL = ThemeLibrary.defaultUserThemesDirectory) {
         self.userThemesDirectory = userThemesDirectory
@@ -49,6 +57,7 @@ public final class ThemeLibrary: @unchecked Sendable {
 
     /// Looks up a theme by name (built-in, then user). Returns nil when not found.
     public func theme(named name: String) -> Theme? {
+        let name = Self.legacyNames[name] ?? name
         if name == Self.builtInDarkName { return Self.builtInDark }
         if name == Self.builtInLightName { return Self.builtInLight }
         return userThemes().first { $0.name == name }
@@ -90,6 +99,7 @@ public final class ThemeLibrary: @unchecked Sendable {
         }
         lock.lock()
         fileCache[destination.path] = nil
+        lastScan = nil
         lock.unlock()
         return theme.name
     }
@@ -188,12 +198,24 @@ public final class ThemeLibrary: @unchecked Sendable {
 
     /// Drops cached user themes so the next lookup re-reads the directory.
     public func reload() {
-        lock.lock(); fileCache.removeAll(); lock.unlock()
+        lock.lock(); fileCache.removeAll(); lastScan = nil; lock.unlock()
     }
 
     // MARK: Private
 
     private func userThemes() -> [Theme] {
+        lock.lock()
+        if let last = lastScan, Date().timeIntervalSince(last.at) < scanInterval {
+            lock.unlock()
+            return last.themes
+        }
+        lock.unlock()
+        let themes = scanUserThemes()
+        lock.lock(); lastScan = (Date(), themes); scanCount += 1; lock.unlock()
+        return themes
+    }
+
+    private func scanUserThemes() -> [Theme] {
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
             at: userThemesDirectory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]

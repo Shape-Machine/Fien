@@ -63,6 +63,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         Commands.registerAll(in: commands)
+        applyInterfaceFont()
         updateTheme()
         appearanceObserver = NSApp.observe(\.effectiveAppearance, options: [.new]) { _, _ in
             Task { @MainActor in AppController.shared.updateTheme() }
@@ -98,7 +99,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
                     FileHandle.standardError.write("DUMP palette(\(w.palette.query))=\(titles.prefix(10))\n".data(using: .utf8)!)
                     continue
                 }
-                if id == "debug_dump" { FileHandle.standardError.write("DUMP tabs=\(w.workspace.groups.map { $0.tabs.map { "\($0.displayName)[\($0.kind)]" } }) active=\(w.workspace.activeDocument?.displayName ?? "-") sessions=\(w.terminalSessions.count)\n".data(using: .utf8)!); for t in w.terminals { FileHandle.standardError.write("DUMP term=\(t.bufferText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))\n".data(using: .utf8)!) }; FileHandle.standardError.write("DUMP occlusionVisible=\(w.window?.occlusionState.contains(.visible) ?? false) key=\(w.window?.isKeyWindow ?? false) active=\(NSApp.isActive)\n".data(using: .utf8)!); debugDump(w.window?.contentView, depth: 0); continue }
+                if id == "debug_dump" { FileHandle.standardError.write("DUMP tabs=\(w.workspace.groups.map { $0.tabs.map { "\($0.displayName)[\($0.kind)]" } }) active=\(w.workspace.activeDocument?.displayName ?? "-") sessions=\(w.terminalSessions.count)\n".data(using: .utf8)!); for t in w.terminals { FileHandle.standardError.write("DUMP term=\(t.bufferText.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))\n".data(using: .utf8)!) }; FileHandle.standardError.write("DUMP occlusionVisible=\(w.window?.occlusionState.contains(.visible) ?? false) key=\(w.window?.isKeyWindow ?? false) active=\(NSApp.isActive) firstResponder=\(w.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")\n".data(using: .utf8)!); debugDump(w.window?.contentView, depth: 0); continue }
                 _ = commands.run(id, window: w)
             }
         }
@@ -224,6 +225,11 @@ public final class AppController: NSObject, NSApplicationDelegate {
 
     // MARK: Themes
 
+    func applyInterfaceFont() {
+        let s = settings.settings
+        InterfaceFont.shared.update(family: s.uiFontFamily, size: s.uiFontSize)
+    }
+
     /// Shows `t` everywhere without saving it; nil goes back to the configured theme.
     func setPreviewTheme(_ t: Theme?) {
         previewTheme = t
@@ -235,6 +241,8 @@ public final class AppController: NSObject, NSApplicationDelegate {
         let s = settings.settings
         let name = dark ? s.themeDark : s.themeLight
         let t = previewTheme ?? themes.theme(named: name) ?? (dark ? ThemeLibrary.builtInDark : ThemeLibrary.builtInLight)
+        // Settings changes that don't touch the theme (most of them) must not re-lay-out every editor.
+        guard !t.isSameInstance(as: theme) else { return }
         theme = t
         for w in windows { w.themeChanged() }
     }
@@ -246,6 +254,7 @@ public final class AppController: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 let app = AppController.shared
                 app.updateTheme()
+                app.applyInterfaceFont()
                 for w in app.windows { w.settingsChanged() }
                 app.observeSettings()
             }

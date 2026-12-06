@@ -16,24 +16,31 @@ struct ThemeColors {
     let selection: Color
     let tabBar: Color
     let activeTab: Color
+    let activeTabForeground: Color
+    let inactiveTabForeground: Color
+    let sidebar: Color
+    let sidebarForeground: Color
+    let panel: Color
     let border: Color
     let isDark: Bool
 
     init(_ t: Theme) {
         func c(_ x: ThemeColor) -> Color { Color(cgColor: x.cgColor) }
+        let p = InterfacePalette(t)
         background = c(t.background)
         foreground = c(t.foreground)
-        secondary = c(t.gutterForeground)
+        secondary = c(p.secondary)
         gutter = c(t.gutterBackground)
         accent = c(t.accent)
-        selection = c(t.selection)
-        let bg = NSColor(cgColor: t.background.cgColor) ?? .windowBackgroundColor
-        let shade: (CGFloat) -> Color = { amt in
-            Color(nsColor: t.isDark ? bg.blended(withFraction: amt, of: .black) ?? bg : bg.blended(withFraction: amt, of: .black) ?? bg)
-        }
-        tabBar = shade(t.isDark ? 0.25 : 0.06)
-        activeTab = background
-        border = t.isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.1)
+        selection = c(p.selection)
+        tabBar = c(p.tabBar)
+        activeTab = c(p.activeTab)
+        activeTabForeground = c(p.activeTabForeground)
+        inactiveTabForeground = c(p.inactiveTabForeground)
+        sidebar = c(p.sidebar)
+        sidebarForeground = c(p.sidebarForeground)
+        panel = c(p.panel)
+        border = c(p.border)
         isDark = t.isDark
     }
 }
@@ -87,7 +94,9 @@ struct RootView: View {
         // The tab row sits in the title bar strip, beside the traffic lights.
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: ws.activeDocument?.id) { _, _ in controller.updateTitle() }
-        .onChange(of: ws.activeDocument?.revision) { _, _ in controller.updateTitle() }
+        // The title shows only the name and dirty state: don't re-evaluate the root on every keystroke (revision).
+        .onChange(of: ws.activeDocument?.isDirty) { _, _ in controller.updateTitle() }
+        .onChange(of: ws.activeDocument?.displayName) { _, _ in controller.updateTitle() }
         .preferredColorScheme(nil)
     }
 
@@ -96,9 +105,10 @@ struct RootView: View {
             // Title bar strip above the sidebar: holds the traffic lights when on the left, drags the window.
             Color.clear.frame(height: TabBar.height).contentShape(Rectangle()).windowDraggable()
             SidebarView(controller: controller)
+                .foregroundStyle(colors.sidebarForeground)
         }
         .frame(width: sidebarWidth)
-        .background(colors.tabBar)
+        .background(colors.sidebar)
     }
 }
 
@@ -188,7 +198,9 @@ struct GroupView: View {
         let showPreview = isActive && ws.activeDocument?.language.id == "markdown"
         // Tabs at the bottom or right leave nothing at the top-left: add a slim strip for the traffic lights.
         let titleStrip = ownsCorner && (placement == .bottom || placement == .right)
-        let columnWidth = TabColumn.width(for: group.tabs, manual: manualTabColumnWidth)
+        // Only vertical tab strips need the (text-measured) column width.
+        let columnWidth: CGFloat = (placement == .left || placement == .right)
+            ? TabColumn.width(for: group.tabs, manual: manualTabColumnWidth) : 0
         // Dragging the divider sets the width until the tabs change (opened, closed, renamed);
         // then the column fits its titles again. Double-clicking the divider also returns to automatic.
         let columnBinding = Binding<Double>(get: { Double(columnWidth) }, set: { manualTabColumnWidth = $0 })
@@ -288,20 +300,7 @@ struct GroupView: View {
                     colors.background
                 }
             } else if let doc = group.selected {
-                HStack(spacing: 0) {
-                    EditorHost(controller: controller, group: group, doc: doc,
-                               revision: doc.revision, diagnostics: doc.diagnostics, gutter: doc.gutterMarks,
-                               decorationRevision: controller.ui.decorationRevision,
-                               theme: controller.app.theme, style: controller.style(for: doc))
-                        .id(EditorHost.identity(group, doc))
-                    if controller.ui.markdownPreview.contains(doc.id) {
-                        Divider()
-                        MarkdownPreview(doc: doc, revision: doc.revision, isDark: colors.isDark,
-                                        fontSize: controller.workspace.settings.markdownPreviewFontSize,
-                                        topLine: doc.topLine)
-                            .frame(minWidth: 240)
-                    }
-                }
+                DocumentEditor(controller: controller, group: group, doc: doc, colors: colors)
             } else {
                 EmptyGroupView(controller: controller, colors: colors)
             }
@@ -313,6 +312,33 @@ struct GroupView: View {
                     .padding(.top, 8)
                     .padding(.trailing, 18)
                     .padding(.leading, 40)
+            }
+        }
+    }
+}
+
+/// The text editor (and optional Markdown preview) for one document. Kept as its own view so that the
+/// per-keystroke `doc.revision` / diagnostics dependencies invalidate only this view, not GroupView (tab
+/// strips, column width) or the root.
+struct DocumentEditor: View {
+    let controller: WorkspaceWindowController
+    let group: EditorGroup
+    let doc: Document
+    let colors: ThemeColors
+
+    var body: some View {
+        HStack(spacing: 0) {
+            EditorHost(controller: controller, group: group, doc: doc,
+                       revision: doc.revision, diagnostics: doc.diagnostics, gutter: doc.gutterMarks,
+                       decorationRevision: controller.ui.decorationRevision,
+                       theme: controller.app.theme, style: controller.style(for: doc))
+                .id(EditorHost.identity(group, doc))
+            if controller.ui.markdownPreview.contains(doc.id) {
+                Divider()
+                MarkdownPreview(doc: doc, revision: doc.revision, isDark: colors.isDark,
+                                fontSize: controller.workspace.settings.markdownPreviewFontSize,
+                                topLine: doc.topLine)
+                    .frame(minWidth: 240)
             }
         }
     }
@@ -337,7 +363,7 @@ struct EmptyGroupView: View {
     }
     func hint(_ t: String, _ k: String) -> some View {
         HStack { Text(t).foregroundStyle(colors.secondary); Spacer(minLength: 24); Text(k).foregroundStyle(colors.secondary).monospaced() }
-            .font(.system(size: 12)).frame(width: 220)
+            .font(.ui(12)).frame(width: 220)
     }
 }
 

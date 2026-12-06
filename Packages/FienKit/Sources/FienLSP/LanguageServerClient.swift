@@ -163,12 +163,21 @@ public actor LanguageServerClient {
     public func start(timeout: Duration = .seconds(60)) async throws {
         await installRequestHandlers()
         // Funnel notifications through one ordered stream so diagnostics never arrive out of order.
-        let (stream, cont) = AsyncStream<(String, JSONValue?)>.makeStream()
-        await connection.setNotificationHandler { method, params in cont.yield((method, params)) }
+        // The stream is consumed off both the connection and the client actor: heavy payloads
+        // (publishDiagnostics) are decoded once, typed, straight from the message bytes there.
+        let (stream, cont) = AsyncStream<IncomingNotification>.makeStream()
+        await connection.setRawNotificationHandler { cont.yield($0) }
         notificationTask?.cancel()
-        notificationTask = Task { [weak self] in
-            for await (method, params) in stream {
-                await self?.handleNotification(method, params)
+        notificationTask = Task.detached { [weak self] in
+            for await note in stream {
+                guard let self else { return }
+                switch note.method {
+                case "textDocument/publishDiagnostics":
+                    guard let p = Self.decodeDiagnostics(note) else { continue }
+                    await self.deliverDiagnostics(p.0, p.1)
+                default:
+                    await self.handleNotification(note.method, note.paramsJSON)
+                }
             }
         }
         await connection.setExitHandler { [weak self] status in Task { await self?.handleExit(status) } }
@@ -283,12 +292,19 @@ public actor LanguageServerClient {
 
     // MARK: Notifications
 
+    /// Decodes a publishDiagnostics notification directly from its bytes (no JSONValue round trip).
+    nonisolated static func decodeDiagnostics(_ note: IncomingNotification) -> (URL, [Diagnostic])? {
+        guard let p = try? note.decodeParams(PublishDiagnosticsParams.self),
+              let url = DocumentURI.url(from: p.uri) else { return nil }
+        return (url, p.diagnostics)
+    }
+
+    private func deliverDiagnostics(_ url: URL, _ diagnostics: [Diagnostic]) {
+        onDiagnostics?(url, diagnostics)
+    }
+
     private func handleNotification(_ method: String, _ params: JSONValue?) {
         switch method {
-        case "textDocument/publishDiagnostics":
-            guard let p = try? params?.decode(PublishDiagnosticsParams.self),
-                  let url = DocumentURI.url(from: p.uri) else { return }
-            onDiagnostics?(url, p.diagnostics)
         case "window/logMessage", "window/showMessage":
             if let msg = params?["message"]?.stringValue { onLog?(msg) }
         case "$/progress":

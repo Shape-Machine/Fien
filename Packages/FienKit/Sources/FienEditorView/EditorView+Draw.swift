@@ -17,6 +17,91 @@ extension EditorView {
         let isLastRowOfLine: Bool
     }
 
+    /// Everything `collectVisibleRows` depends on. Layout-affecting changes (theme, font, folds,
+    /// wrap) go through `layoutCache.invalidateAll()`, which bumps its generation.
+    struct VisibleRowsKey: Equatable {
+        let version: Int
+        let layoutGeneration: Int
+        let highlightRevision: Int
+        let hasHighlighter: Bool
+        let scrollY: CGFloat
+        let size: NSSize
+        let rowCount: Int
+        let wrapWidth: Int?
+        let tabSize: Int
+        let lineHeight: CGFloat
+    }
+
+    struct GutterNumberKey: Hashable {
+        let number: Int
+        let active: Bool
+    }
+
+    /// Index range of rows (laid out contiguously from `firstTop`, each `lineHeight` tall)
+    /// that intersect the vertical span `minY..<maxY`.
+    nonisolated static func rowIndices(intersecting minY: CGFloat, _ maxY: CGFloat, count: Int, firstTop: CGFloat, lineHeight: CGFloat) -> Range<Int> {
+        guard count > 0, lineHeight > 0, maxY > minY, !minY.isNaN, !maxY.isNaN else { return 0..<0 }
+        // Clamp in floating point first: dirty rects can be huge/infinite (e.g. layer rendering).
+        let n = CGFloat(count)
+        let loF = min(max(floor((minY - firstTop) / lineHeight), 0), n)
+        let hiF = min(max(ceil((maxY - firstTop) / lineHeight), 0), n)
+        let lo = Int(loF), hi = Int(hiF)
+        return lo < hi ? lo..<hi : 0..<0
+    }
+
+    var visibleRowsKey: VisibleRowsKey {
+        VisibleRowsKey(version: editor.version, layoutGeneration: layoutCache.generation, highlightRevision: highlightRevision,
+                       hasHighlighter: highlighter != nil, scrollY: scrollY, size: bounds.size, rowCount: editor.display.rowCount,
+                       wrapWidth: editor.display.wrapWidth, tabSize: editor.config.tabSize, lineHeight: lineHeight)
+    }
+
+    /// Visible rows, reused across redraws that don't change the text, layout or viewport
+    /// (caret blink, hover, selection changes).
+    func cachedVisibleRows() -> [VisibleRow] {
+        let key = visibleRowsKey
+        if key == visibleRowsCacheKey { return visibleRowsCache }
+        visibleRowsCache = collectVisibleRows()
+        visibleRowsCacheKey = key
+        return visibleRowsCache
+    }
+
+    func cachedMatchingBracket() -> (bracket: Int, target: Int)? {
+        let head = editor.selections.primary.head
+        if let k = bracketCacheKey, k.version == editor.version, k.head == head { return bracketCache }
+        bracketCache = editor.matchingBracket(near: head)
+        bracketCacheKey = (editor.version, head)
+        return bracketCache
+    }
+
+    func cachedIsFoldable(_ line: Int) -> Bool {
+        if foldableCacheVersion != editor.version || foldableCache.count > 4096 {
+            foldableCache.removeAll(keepingCapacity: true)
+            foldableCacheVersion = editor.version
+        }
+        if let v = foldableCache[line] { return v }
+        let v = editor.isFoldable(line: line)
+        foldableCache[line] = v
+        return v
+    }
+
+    func gutterNumberLine(_ number: Int, active: Bool, font: NSFont) -> (line: CTLine, width: CGFloat) {
+        // Theme and font changes bump the layout generation.
+        if gutterNumberGeneration != layoutCache.generation || gutterNumberCache.count > 4096 {
+            gutterNumberCache.removeAll(keepingCapacity: true)
+            gutterNumberGeneration = layoutCache.generation
+        }
+        let key = GutterNumberKey(number: number, active: active)
+        if let c = gutterNumberCache[key] { return c }
+        let attr = NSAttributedString(string: String(number), attributes: [
+            .font: font,
+            .foregroundColor: (active ? theme.gutterActiveForeground : theme.gutterForeground).nsColor,
+        ])
+        let line = CTLineCreateWithAttributedString(attr)
+        let entry = (line, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)))
+        gutterNumberCache[key] = entry
+        return entry
+    }
+
     func spansForVisible(_ range: Range<Int>) -> [HighlightSpan] {
         guard let h = highlighter else { return [] }
         if let key = highlightCacheKey, key.version == editor.version, key.range == range { return highlightCache }
@@ -47,14 +132,12 @@ extension EditorView {
                 cachedLine = line
                 cachedStart = buf.lineStart(line)
                 cachedBytes = buf.lineBytes(line)
-                var h = Hasher()
-                h.combine(cachedBytes)
-                cachedHash = h.finalize()
+                cachedHash = EditorView.hashBytes(cachedBytes)
                 cachedBreaks = display.breaks(forLine: line, bytes: cachedBytes)
                 let lineEnd = cachedStart + cachedBytes.count
                 lineSpans = allSpans.filter { $0.range.lowerBound <= lineEnd && $0.range.upperBound > cachedStart }
             }
-            let layout = rowLayout(line: line, subrow: sub, bytes: cachedBytes, breaks: cachedBreaks, lineStart: cachedStart, spans: lineSpans, bytesHash: cachedHash)
+            let layout = rowLayout(subrow: sub, bytes: cachedBytes, breaks: cachedBreaks, lineStart: cachedStart, spans: lineSpans, bytesHash: cachedHash)
             if !style.wordWrap { maxLineWidthSeen = max(maxLineWidthSeen, layout.width + layout.xOffset) }
             result.append(VisibleRow(row: row, line: line, subrow: sub, lineStart: cachedStart, bytes: cachedBytes, breaks: cachedBreaks,
                                      layout: layout, top: rowTop(row), isLastRowOfLine: sub >= cachedBreaks.starts.count - 1))
@@ -64,10 +147,17 @@ extension EditorView {
 
     public override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        // Everything below only draws rows near dirtyRect; never paint outside it.
+        ctx.clip(to: dirtyRect)
         ctx.setFillColor(theme.background.cgColor)
         ctx.fill(dirtyRect)
 
-        let rows = collectVisibleRows()
+        let allRows = cachedVisibleRows()
+        // Only rows touching the dirty rect (padded by a row for strokes/markers that overhang).
+        let pad = lineHeight
+        let idx = EditorView.rowIndices(intersecting: dirtyRect.minY - pad, dirtyRect.maxY + pad, count: allRows.count,
+                                        firstTop: allRows.first?.top ?? 0, lineHeight: lineHeight)
+        let rows = Array(allRows[idx])
         let selections = editor.selections.all
         let focused = isFirstResponderCached && window?.isKeyWindow == true
         let textX = textOriginX - scrollX
@@ -128,10 +218,11 @@ extension EditorView {
         }
 
         // Indent guides.
-        if style.indentGuides { drawIndentGuides(ctx, rows: rows, textX: textX) }
+        // (needs preceding rows: blank lines inherit the previous indent)
+        if style.indentGuides { drawIndentGuides(ctx, rows: Array(allRows[..<idx.upperBound]), from: idx.lowerBound, textX: textX) }
 
         // Bracket match.
-        if let primary = selections.last, primary.isEmpty || true, let m = editor.matchingBracket(near: editor.selections.primary.head) {
+        if !rows.isEmpty, let m = cachedMatchingBracket() {
             drawRanges(ctx, rows: rows, ranges: [m.bracket..<(m.bracket + 1), m.target..<(m.target + 1)], fill: theme.bracketMatch, stroke: nil, textX: textX)
         }
 
@@ -159,10 +250,16 @@ extension EditorView {
         // Carets.
         if caretVisible || !style.cursorBlink, focused {
             ctx.setFillColor(theme.caret.cgColor)
-            for s in selections {
-                let (row, x) = rowAndX(forOffset: s.head)
-                guard row >= (rows.first?.row ?? 0) && row <= (rows.last?.row ?? -1) else { continue }
-                ctx.fill(NSRect(x: floor(textX + x) - 1, y: rowTop(row), width: 2, height: lineHeight))
+            if let firstRow = rows.first, let lastRow = rows.last {
+                let lineLo = firstRow.line, lineHi = lastRow.line
+                for s in selections {
+                    // Cull before the (layout-touching) geometry lookup.
+                    let l = editor.buffer.line(at: s.head)
+                    guard l >= lineLo && l <= lineHi else { continue }
+                    let (row, x) = rowAndX(forOffset: s.head)
+                    guard row >= firstRow.row && row <= lastRow.row else { continue }
+                    ctx.fill(NSRect(x: floor(textX + x) - 1, y: rowTop(row), width: 2, height: lineHeight))
+                }
             }
         } else if !focused && window?.isKeyWindow == true {
             // Hollow caret when the view isn't focused but the window is.
@@ -212,18 +309,19 @@ extension EditorView {
         }
     }
 
-    func drawIndentGuides(_ ctx: CGContext, rows: [VisibleRow], textX: CGFloat) {
+    func drawIndentGuides(_ ctx: CGContext, rows: [VisibleRow], from firstDrawn: Int = 0, textX: CGFloat) {
         let tab = editor.config.tabSize
         let step = CGFloat(tab) * metrics.charWidth
         ctx.setFillColor(theme.indentGuide.cgColor)
         var lastIndent = 0
-        for r in rows where r.subrow == 0 {
+        for (i, r) in rows.enumerated() where r.subrow == 0 {
             var indent = 0
             var blank = true
             for b in r.bytes {
                 if b == 32 { indent += 1 } else if b == 9 { indent += tab - indent % tab } else { blank = false; break }
             }
             if blank { indent = lastIndent } else { lastIndent = indent }
+            guard i >= firstDrawn else { continue }
             var level = 1
             while CGFloat(level * tab) < CGFloat(indent) + 0.5 && level < 40 {
                 let x = floor(textX + CGFloat(level) * step - step + 0.5)
@@ -361,18 +459,13 @@ extension EditorView {
         for r in rows where r.subrow == 0 {
             if style.showLineNumbers {
                 let active = caretLines.contains(r.line)
-                let attr = NSAttributedString(string: String(r.line + 1), attributes: [
-                    .font: numberFont,
-                    .foregroundColor: (active ? theme.gutterActiveForeground : theme.gutterForeground).nsColor,
-                ])
-                let line = CTLineCreateWithAttributedString(attr)
-                let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+                let (line, w) = gutterNumberLine(r.line + 1, active: active, font: numberFont)
                 ctx.textPosition = CGPoint(x: foldX - 4 - w, y: r.top + metrics.baseline)
                 CTLineDraw(line, ctx)
             }
             // Fold chevrons: always for folded lines, on hover for foldable ones.
             let folded = editor.display.fold(atHeader: r.line) != nil
-            if folded || (gutterHover && editor.isFoldable(line: r.line)) {
+            if folded || (gutterHover && cachedIsFoldable(r.line)) {
                 drawChevron(ctx, x: foldX + 3, y: r.top + lineHeight / 2, expanded: !folded, color: folded ? theme.accent : theme.gutterForeground)
             }
             if let sev = diagByLine[r.line] {

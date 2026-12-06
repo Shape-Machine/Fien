@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import FienTheme
 import Observation
 import FienBuffer
 import FienEditor
@@ -407,6 +408,8 @@ final class PaletteModel {
 
 extension WorkspaceWindowController {
     func showPalette(_ m: PaletteMode) {
+        // The editor (an AppKit view) keeps first responder otherwise, and SwiftUI focus can't take it.
+        window?.makeFirstResponder(nil)
         palette.open(m, controller: self)
         ui.palette = m
         ui.paletteSerial += 1
@@ -432,7 +435,7 @@ struct PaletteView: View {
         VStack(spacing: 0) {
             TextField(model.placeholder, text: $model.query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 15))
+                .font(.ui(15))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
                 .focused($focused)
@@ -467,8 +470,14 @@ struct PaletteView: View {
         .frame(width: 640)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14))
         .shadow(color: .black.opacity(0.25), radius: 20, y: 8)
-        .onAppear { focused = true }
-        .onChange(of: model.focusSerial) { _, _ in focused = true }
+        .onAppear { focusField() }
+        .onChange(of: model.focusSerial) { _, _ in focusField() }
+    }
+
+    /// Focus after the palette is in the window (setting it during the same update is ignored).
+    private func focusField() {
+        focused = false
+        DispatchQueue.main.async { focused = true }
     }
 }
 
@@ -480,11 +489,11 @@ private struct PaletteRow: View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 highlighted(item.item.title, item.matched)
-                    .font(.system(size: 13))
+                    .font(.ui(13))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if !item.item.subtitle.isEmpty {
-                    Text(item.item.subtitle).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(item.item.subtitle).font(.ui(11)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
@@ -504,7 +513,7 @@ private struct PaletteRow: View {
         var attr = AttributedString()
         for (i, ch) in s.enumerated() {
             var piece = AttributedString(String(ch))
-            if set.contains(i) { piece.font = .system(size: 13, weight: .bold); piece.foregroundColor = .accentColor }
+            if set.contains(i) { piece.font = .ui(13, weight: .bold); piece.foregroundColor = .accentColor }
             attr += piece
         }
         return Text(attr)

@@ -16,8 +16,11 @@ public struct FuzzyMatch: Sendable, Equatable {
     /// Returns nil if `pattern` is not a subsequence of `candidate` (case-insensitive).
     /// An empty pattern matches everything with tier `.prefixExact` and score 0.
     public static func match(_ pattern: String, in candidate: String) -> FuzzyMatch? {
-        let p = Array(pattern.utf16)
-        let c = Array(candidate.utf16)
+        match(utf16: Array(pattern.utf16), in: Array(candidate.utf16))
+    }
+
+    /// Same as `match(_:in:)` on pre-split UTF-16 units (lets callers cache the candidate arrays).
+    public static func match(utf16 p: [UInt16], in c: [UInt16]) -> FuzzyMatch? {
         if p.isEmpty { return FuzzyMatch(tier: .prefixExact, score: 0, positions: []) }
         if p.count > c.count { return nil }
 

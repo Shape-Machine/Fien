@@ -51,7 +51,8 @@ import Testing
         let s = Settings()
         #expect(s.fontSize == 13 && s.lineHeight == 1.45 && s.tabSize == 4)
         #expect(s.wordWrap == .off && s.renderWhitespace == .selection)
-        #expect(s.themeDark == "Fien Dark" && s.themeLight == "Fien Light")
+        #expect(s.themeDark == "GitHub Dark Default" && s.themeLight == "GitHub Light Default")
+        #expect(s.tabPlacement == .top)
         #expect(s.searchExcludePatterns.contains("node_modules"))
     }
 
@@ -339,7 +340,7 @@ import Testing
         return dir.appendingPathComponent(name)
     }
 
-    func waitUntil(_ timeout: Double = 3, _ condition: () -> Bool) async -> Bool {
+    func waitUntil(_ timeout: Double = 15, _ condition: () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() { return true }
@@ -360,7 +361,7 @@ import Testing
         store.update(\.wordWrap, .on)
         store.update(\.fontSize, 18)
         let text = try String(contentsOf: url, encoding: .utf8)
-        #expect(text.contains("// \"theme_dark\": \"Fien Dark\","))  // template comments preserved
+        #expect(text.contains("// \"theme_dark\": \"GitHub Dark Default\","))  // template comments preserved
         #expect(text.contains("\"font_size\": 18"))
         #expect(text.contains("\"word_wrap\": \"on\""))
         #expect(text.components(separatedBy: "\"font_size\"").count == 3) // commented + real

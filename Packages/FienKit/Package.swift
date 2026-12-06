@@ -100,7 +100,7 @@ let package = Package(
         // In-file find bar and project search panel.
         .target(
             name: "FienSearchUI",
-            dependencies: ["FienBuffer", "FienEditor", "FienEditorView", "FienSearch", "FienWorkspace", "FienSettings"],
+            dependencies: ["FienBuffer", "FienEditor", "FienEditorView", "FienSearch", "FienWorkspace", "FienSettings", "FienTheme"],
             swiftSettings: strict
         ),
         // The application: windows, menus, commands, keymap, panels.
@@ -116,6 +116,7 @@ let package = Package(
 
         .testTarget(name: "FienBufferTests", dependencies: ["FienBuffer"]),
         .testTarget(name: "FienEditorTests", dependencies: ["FienEditor", "FienBuffer"]),
+        .testTarget(name: "FienEditorViewTests", dependencies: ["FienEditorView", "FienEditor", "FienBuffer", "FienSyntax", "FienTheme"]),
         .testTarget(name: "FienSyntaxTests", dependencies: ["FienSyntax", "FienBuffer"]),
         .testTarget(name: "FienSearchTests", dependencies: ["FienSearch"]),
         .testTarget(name: "FienGitTests", dependencies: ["FienGit"]),

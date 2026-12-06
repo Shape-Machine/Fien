@@ -153,7 +153,13 @@ extension Theme {
         guard colors[.background] != nil || colors[.foreground] != nil || !rules.isEmpty else {
             throw ThemeError.invalidFormat("no colors or tokenColors found")
         }
-        return Theme(name: name, isDark: isDark, colors: colors, rules: rules)
+        var workbench: [WorkbenchColor: ThemeColor] = [:]
+        for w in WorkbenchColor.allCases {
+            for n in w.vscodeKeys {
+                if let s = rawColors[n] as? String, let c = ThemeColor.parse(s) { workbench[w] = c; break }
+            }
+        }
+        return Theme(name: name, isDark: isDark, colors: colors, rules: rules, workbench: workbench)
     }
 
     // MARK: TextMate / Sublime

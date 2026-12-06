@@ -16,12 +16,26 @@ public struct Fold: Hashable, Sendable {
 public final class DisplayMap {
     public private(set) var wrapWidth: Int?
     public private(set) var tabSize: Int
-    public private(set) var folds: [Fold] = []
+    public private(set) var folds: [Fold] = [] {
+        didSet { recomputeFoldMaxEnd() }
+    }
+    /// foldMaxEnd[i] = max(folds[0...i].end). Folds are sorted by header; this makes
+    /// `isHidden`/`visibleLine` binary searches even if folds overlap.
+    private var foldMaxEnd: [Int] = []
 
     private var rowCounts: [Int32] = []   // only when wrapping
     private var tree: [Int] = []           // Fenwick over effective rows per line
     private var lineCount: Int = 1
-    private var wrapCache: [Int: (hash: Int, breaks: WrapBreaks)] = [:]
+    private struct WrapKey: Hashable {
+        let hash: Int
+        let length: Int
+    }
+    // Content-addressed (breaks depend only on bytes, width, tab size), two generations.
+    private var wrapCache: [WrapKey: WrapBreaks] = [:]
+    private var previousWrapCache: [WrapKey: WrapBreaks] = [:]
+    private static let wrapCacheGeneration = 4096
+    /// Number of wrap-break computations performed (test hook).
+    public private(set) var wrapComputeCount = 0
 
     /// Maximum lines for which soft wrap is supported.
     public static let maxWrapLines = 2_000_000
@@ -46,6 +60,7 @@ public final class DisplayMap {
     public func rebuild(_ buffer: TextBuffer) {
         lineCount = buffer.lineCount
         wrapCache.removeAll(keepingCapacity: true)
+        previousWrapCache.removeAll()
         folds = folds.filter { $0.end < lineCount && $0.header < $0.end }
         guard let w = wrapWidth else {
             rowCounts = []
@@ -55,6 +70,7 @@ public final class DisplayMap {
         var counts = [Int32](repeating: 1, count: lineCount)
         buffer.forEachLine(0..<lineCount) { line, _, bytes in
             if bytes.count > w / 2 || bytes.contains(9) || bytes.contains(where: { $0 >= 0x80 }) {
+                wrapComputeCount += 1
                 counts[line] = Int32(DisplayMap.wrapBreaks(bytes, width: w, tabSize: tabSize).starts.count)
             }
             return true
@@ -66,17 +82,37 @@ public final class DisplayMap {
     private func rebuildTree() {
         let n = lineCount
         tree = [Int](repeating: 0, count: n + 1)
-        for i in 0..<n {
-            tree[i + 1] += effectiveRows(i)
+        for i in 0..<n { tree[i + 1] = Int(rowCounts[i]) }
+        // Zero out hidden lines with one sweep over the folds (no per-line fold search).
+        var hiddenFrom = 0
+        for f in folds {
+            let lo = max(f.header + 1, hiddenFrom), hi = min(f.end, n - 1)
+            if lo <= hi { for l in lo...hi { tree[l + 1] = 0 } }
+            hiddenFrom = max(hiddenFrom, hi + 1)
         }
-        for i in 1...max(1, n) where i <= n {
-            let j = i + (i & -i)
-            if j <= n { tree[j] += tree[i] }
+        if n >= 1 {
+            for i in 1...n {
+                let j = i + (i & -i)
+                if j <= n { tree[j] += tree[i] }
+            }
         }
     }
 
     private func effectiveRows(_ line: Int) -> Int {
         isHidden(line) ? 0 : Int(rowCounts[line])
+    }
+
+    private func recomputeFoldMaxEnd() {
+        foldMaxEnd.removeAll(keepingCapacity: true)
+        var m = Int.min
+        for f in folds { m = max(m, f.end); foldMaxEnd.append(m) }
+    }
+
+    /// Number of folds whose header is before `line`.
+    private func foldsBefore(_ line: Int) -> Int {
+        var a = 0, b = folds.count
+        while a < b { let m = (a + b) / 2; if folds[m].header < line { a = m + 1 } else { b = m } }
+        return a
     }
 
     private func fenwickAdd(_ i: Int, _ delta: Int) {
@@ -127,7 +163,11 @@ public final class DisplayMap {
                 newFolds.append(f)  // edit on the header line only
             }
         }
-        folds = newFolds.filter { $0.end > $0.header }
+        let oldFolds = folds
+        let keptFolds = newFolds.filter { $0.end > $0.header }
+        let foldsChanged = keptFolds != oldFolds
+        if foldsChanged { folds = keptFolds }
+        let oldLineCount = lineCount
         lineCount = buffer.lineCount
         guard let w = wrapWidth else { return }
         if lineCount > DisplayMap.maxWrapLines {
@@ -136,16 +176,25 @@ public final class DisplayMap {
             tree = []
             return
         }
-        wrapCache.removeAll(keepingCapacity: true)
         var replacement: [Int32] = []
         buffer.forEachLine(oldStartLine..<(newEndLine + 1)) { _, _, bytes in
-            replacement.append(Int32(DisplayMap.wrapBreaks(bytes, width: w, tabSize: tabSize).starts.count))
+            replacement.append(Int32(cachedBreaks(bytes, width: w).starts.count))
             return true
         }
         let hi = min(rowCounts.count, oldEndLine + 1)
-        if oldStartLine <= hi {
-            rowCounts.replaceSubrange(oldStartLine..<hi, with: replacement)
+        guard oldStartLine <= hi else { rebuild(buffer); return }
+        if delta == 0 && !foldsChanged && lineCount == oldLineCount && hi - oldStartLine == replacement.count {
+            // Same lines, same folds: patch the Fenwick tree for the edited lines only.
+            for (k, newCount) in replacement.enumerated() {
+                let line = oldStartLine + k
+                let old = rowCounts[line]
+                guard old != newCount else { continue }
+                rowCounts[line] = newCount
+                if !isHidden(line) { fenwickAdd(line, Int(newCount) - Int(old)) }
+            }
+            return
         }
+        rowCounts.replaceSubrange(oldStartLine..<hi, with: replacement)
         if rowCounts.count != lineCount {
             // Defensive: recompute fully if bookkeeping diverged.
             rebuild(buffer)
@@ -171,11 +220,8 @@ public final class DisplayMap {
     }
 
     public func isHidden(_ line: Int) -> Bool {
-        for f in folds {
-            if f.header >= line { return false }
-            if line <= f.end { return true }
-        }
-        return false
+        let k = foldsBefore(line)
+        return k > 0 && foldMaxEnd[k - 1] >= line
     }
 
     /// First visual row of a line (hidden lines map to their fold header's row).
@@ -187,9 +233,12 @@ public final class DisplayMap {
 
     /// The visible line that represents `line` (its fold header if hidden).
     public func visibleLine(for line: Int) -> Int {
-        for f in folds {
-            if f.header >= line { break }
-            if line <= f.end { return f.header }
+        let k = foldsBefore(line)
+        if k > 0 && foldMaxEnd[k - 1] >= line {
+            // First fold (by header) covering `line`: where the running max end first reaches it.
+            var a = 0, b = k - 1
+            while a < b { let m = (a + b) / 2; if foldMaxEnd[m] >= line { b = m } else { a = m + 1 } }
+            return folds[a].header
         }
         return max(0, min(line, lineCount - 1))
     }
@@ -220,14 +269,27 @@ public final class DisplayMap {
     /// Wrap breaks for a line (cached by content).
     public func breaks(forLine line: Int, bytes: [UInt8]) -> WrapBreaks {
         guard let w = wrapWidth else { return WrapBreaks(starts: [0], indent: 0) }
+        return cachedBreaks(bytes, width: w)
+    }
+
+    private func cachedBreaks(_ bytes: [UInt8], width w: Int) -> WrapBreaks {
         var h = Hasher()
         h.combine(bytes)
-        let hash = h.finalize()
-        if let c = wrapCache[line], c.hash == hash { return c.breaks }
+        let key = WrapKey(hash: h.finalize(), length: bytes.count)
+        if let b = wrapCache[key] { return b }
+        if let b = previousWrapCache.removeValue(forKey: key) { storeBreaks(key, b); return b }
+        wrapComputeCount += 1
         let b = DisplayMap.wrapBreaks(bytes, width: w, tabSize: tabSize)
-        if wrapCache.count > 4096 { wrapCache.removeAll(keepingCapacity: true) }
-        wrapCache[line] = (hash, b)
+        storeBreaks(key, b)
         return b
+    }
+
+    private func storeBreaks(_ key: WrapKey, _ b: WrapBreaks) {
+        if wrapCache.count >= DisplayMap.wrapCacheGeneration {
+            previousWrapCache = wrapCache
+            wrapCache = [:]
+        }
+        wrapCache[key] = b
     }
 
     // MARK: Folding

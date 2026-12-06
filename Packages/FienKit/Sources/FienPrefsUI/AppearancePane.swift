@@ -6,6 +6,7 @@ import FienTheme
 
 struct AppearancePane: View {
     let model: PreferencesModel
+    @State private var families: [String] = []
 
     var body: some View {
         let store = model.settings
@@ -33,6 +34,31 @@ struct AppearancePane: View {
                         Text("Right").tag(SidebarPosition.right)
                     }
                     .pickerStyle(.segmented)
+                    Picker("Sidebar rows", selection: Binding(
+                        get: { [20.0, 24.0, 30.0].contains(s.sidebarRowHeight) ? s.sidebarRowHeight : -1 },
+                        set: { if $0 > 0 { store.update(\.sidebarRowHeight, $0) } })) {
+                        Text("Compact").tag(20.0)
+                        Text("Regular").tag(24.0)
+                        Text("Roomy").tag(30.0)
+                        if ![20.0, 24.0, 30.0].contains(s.sidebarRowHeight) { Text("Custom").tag(-1.0) }
+                    }
+                    .pickerStyle(.segmented)
+                    NumberRow(title: "Sidebar row height", value: store.binding(\.sidebarRowHeight), range: 16...44, step: 1, fractionDigits: 0)
+                }
+                Section("Interface Font") {
+                    Picker("Font", selection: store.binding(\.uiFontFamily)) {
+                        Text("System (SF Pro)").tag("")
+                        if !s.uiFontFamily.isEmpty, !families.contains(s.uiFontFamily) {
+                            Text(s.uiFontFamily).tag(s.uiFontFamily)
+                        }
+                        Divider()
+                        ForEach(families, id: \.self) { f in
+                            Text(f).font(.custom(f, size: 13)).tag(f)
+                        }
+                    }
+                    NumberRow(title: "Size", value: store.binding(\.uiFontSize), range: 9...24, step: 0.5, fractionDigits: 1)
+                    Text("Used by the sidebar, tabs, command palette, status and find bar. The editor font is under Editor.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Themes") {
                     themePicker("Light appearance", value: s.themeLight, names: names, keyPath: \.themeLight)
@@ -57,6 +83,7 @@ struct AppearancePane: View {
             }
             .formStyle(.grouped)
         }
+        .onAppear { if families.isEmpty { families = NSFontManager.shared.availableFontFamilies.filter { !$0.hasPrefix(".") } } }
     }
 
     @ViewBuilder

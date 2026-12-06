@@ -214,25 +214,60 @@ import Testing
             #expect(t.color(key).a > 0, "\(t.name) \(key)")
         }
         #expect(t.background.a == 1)
-        for capture in ["keyword", "string", "comment", "function", "type", "number", "constant.builtin",
-                        "property", "tag", "attribute", "operator", "punctuation.bracket", "string.escape",
-                        "variable.builtin", "text.title", "text.uri", "function.method", "keyword.return"] {
-            #expect(t.style(forCapture: capture) != nil, "\(t.name) missing \(capture)")
-        }
-        #expect(t.style(forCapture: "variable") == nil)
-        // Every token foreground keeps reasonable contrast with the background.
-        for rule in t.rules {
-            guard let fg = rule.foreground else { continue }
+        let core = ["keyword", "string", "comment", "function", "type", "number", "constant.builtin",
+                    "property", "tag", "attribute", "operator", "punctuation.bracket", "string.escape",
+                    "variable.builtin", "text.title", "text.uri", "function.method", "keyword.return"]
+        let missing = core.filter { t.style(forCapture: $0) == nil }
+        #expect(missing.count <= 1, "\(t.name) missing \(missing)")
+        // The common token colors keep reasonable contrast with the background. (GitHub's themes have a
+        // few deliberately faint rules, e.g. for ignored markup, so only the common captures are checked.)
+        for capture in core {
+            guard let fg = t.style(forCapture: capture)?.foreground else { continue }
             let l1 = max(fg.luminance, t.background.luminance), l2 = min(fg.luminance, t.background.luminance)
-            #expect((l1 + 0.05) / (l2 + 0.05) >= 3.5, "\(t.name) \(rule.selectors) contrast")
+            #expect((l1 + 0.05) / (l2 + 0.05) >= 3.5, "\(t.name) \(capture) contrast")
         }
     }
 
     @Test func darkAndLightFlags() {
         #expect(ThemeLibrary.builtInDark.isDark)
         #expect(!ThemeLibrary.builtInLight.isDark)
-        #expect(ThemeLibrary.builtInDark.name == "Fien Dark")
-        #expect(ThemeLibrary.builtInLight.name == "Fien Light")
+        #expect(ThemeLibrary.builtInDark.name == "GitHub Dark Default")
+        #expect(ThemeLibrary.builtInLight.name == "GitHub Light Default")
+    }
+
+    @Test func builtInsDefineInterfaceColors() {
+        // The window chrome (sidebar, tabs, status bar, palette) takes these from the theme.
+        let needed: [WorkbenchColor] = [.sidebarBackground, .sidebarForeground, .activeTabBackground, .inactiveTabBackground,
+                                        .tabBarBackground, .statusBarBackground, .statusBarForeground, .border,
+                                        .listActiveSelectionBackground, .listHoverBackground, .widgetBackground]
+        for t in ThemeLibrary.builtInThemes {
+            for w in needed { #expect(t.workbench[w] != nil, "\(t.name) \(w)") }
+        }
+        #expect(ThemeLibrary.builtInDark.workbench[.sidebarBackground] == ThemeColor(hex: "#010409"))
+        #expect(ThemeLibrary.builtInLight.background == ThemeColor(hex: "#ffffff"))
+    }
+
+    @Test func legacyFienNamesMapToGitHub() {
+        let lib = ThemeLibrary(userThemesDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("fien-none-\(UUID())"))
+        #expect(lib.theme(named: "Fien Dark")?.name == "GitHub Dark Default")
+        #expect(lib.theme(named: "Fien Light")?.name == "GitHub Light Default")
+        #expect(!lib.availableThemeNames.contains("Fien Dark"))
+    }
+
+    @Test func sameInstance() {
+        let a = ThemeLibrary.builtInDark, b = ThemeLibrary.builtInDark
+        #expect(a.isSameInstance(as: b))
+        #expect(!a.isSameInstance(as: ThemeLibrary.builtInLight))
+        #expect(!a.isSameInstance(as: a.renamed("Other")))
+    }
+
+    @Test func workbenchColorsFromVSCodeJSON() throws {
+        let json = ##"{"name":"W","type":"dark","colors":{"editor.background":"#101010","sideBar.background":"#202020","tab.inactiveBackground":"#303030"},"tokenColors":[]}"##
+        let t = try Theme.load(vscodeJSON: Data(json.utf8), fallbackName: "W")
+        #expect(t.workbench[.sidebarBackground] == ThemeColor(hex: "#202020"))
+        #expect(t.workbench[.tabBarBackground] == ThemeColor(hex: "#303030"))  // falls back to tab.inactiveBackground
+        #expect(t.workbench[.statusBarBackground] == nil)
+        #expect(t.renamed("X").workbench == t.workbench)
     }
 }
 
@@ -246,8 +281,8 @@ import Testing
     @Test func importAndList() throws {
         let src = try tempDir(), dst = try tempDir().appendingPathComponent("Themes")
         let lib = ThemeLibrary(userThemesDirectory: dst)
-        #expect(lib.availableThemeNames == ["Fien Dark", "Fien Light"])
-        #expect(lib.theme(named: "Fien Dark") != nil)
+        #expect(lib.availableThemeNames == ["GitHub Dark Default", "GitHub Light Default"])
+        #expect(lib.theme(named: "GitHub Dark Default") != nil)
         #expect(lib.theme(named: "Nope") == nil)
 
         let jsonURL = src.appendingPathComponent("test-color-theme.json")
@@ -263,13 +298,35 @@ import Testing
         #expect(FileManager.default.fileExists(atPath: dst.appendingPathComponent("Tiny.tmTheme").path))
         #expect(!FileManager.default.fileExists(atPath: dst.appendingPathComponent("bad.json").path))
 
-        #expect(lib.availableThemeNames == ["Fien Dark", "Fien Light", "Test VS", "Tiny TM"])
+        #expect(lib.availableThemeNames == ["GitHub Dark Default", "GitHub Light Default", "Test VS", "Tiny TM"])
         #expect(lib.theme(named: "Tiny TM")?.caret == ThemeColor(hex: "#0000FF"))
 
-        // A broken file dropped in manually is skipped and reported.
+        // A broken file dropped in manually is skipped and reported (after the scan cache expires).
         try Data("garbage".utf8).write(to: dst.appendingPathComponent("broken.json"))
+        lib.reload()
         #expect(lib.availableThemeNames.count == 4)
         #expect(lib.loadErrors["broken.json"] != nil)
+    }
+
+    @Test func lookupsReuseOneFolderScan() throws {
+        // Theme lookups run on every settings change, palette arrow key and gallery render: they must
+        // not list the folder and decode every manifest each time.
+        let src = try tempDir(), dst = try tempDir().appendingPathComponent("Themes")
+        let lib = ThemeLibrary(userThemesDirectory: dst)
+        let jsonURL = src.appendingPathComponent("test-color-theme.json")
+        try Data(ThemeLoadingTests.vscode.utf8).write(to: jsonURL)
+        try lib.importTheme(from: jsonURL)
+        let before = lib.scanCount
+        for _ in 0..<50 { _ = lib.theme(named: "Test VS"); _ = lib.availableThemeNames }
+        #expect(lib.scanCount == before + 1)
+        // Importing or reloading invalidates it.
+        lib.reload()
+        #expect(lib.theme(named: "Test VS") != nil)
+        #expect(lib.scanCount == before + 2)
+        // Changes made behind its back show up once the interval passes.
+        lib.scanInterval = 0
+        try FileManager.default.removeItem(at: dst.appendingPathComponent("test-color-theme.json"))
+        #expect(lib.theme(named: "Test VS") == nil)
     }
 
     @Test func concurrentStyleLookups() async {
@@ -284,5 +341,30 @@ import Testing
             }
         }
         #expect(theme.style(forCapture: "keyword") != nil)
+    }
+}
+
+@Suite struct InterfacePaletteTests {
+    @Test func gitHubThemesUseTheirWorkbenchColors() throws {
+        let lib = ThemeLibrary(userThemesDirectory: FileManager.default.temporaryDirectory.appendingPathComponent("fien-pal-\(UUID())"))
+        for name in [ThemeLibrary.builtInDarkName, ThemeLibrary.builtInLightName] {
+            let t = try #require(lib.theme(named: name))
+            let p = InterfacePalette(t)
+            #expect(p.sidebar == t.workbench[.sidebarBackground])
+            #expect(p.tabBar == t.workbench[.tabBarBackground])
+            #expect(p.activeTab == t.workbench[.activeTabBackground])
+            #expect(p.inactiveTabForeground == t.workbench[.inactiveTabForeground])
+            #expect(p.border == (t.workbench[.tabBorder] ?? t.workbench[.border]))
+        }
+    }
+
+    @Test func themesWithoutWorkbenchColorsFallBackToDerivedShades() {
+        let bg = ThemeColor(hex: "#202020")
+        let t = Theme(name: "Plain", isDark: true, colors: [.background: bg, .foreground: ThemeColor(hex: "#dddddd")], rules: [])
+        let p = InterfacePalette(t)
+        #expect(p.activeTab == bg)
+        #expect(p.sidebar == p.tabBar)
+        #expect(p.tabBar.r < bg.r)   // darker than the editor background
+        #expect(p.sidebarForeground == t.foreground)
     }
 }

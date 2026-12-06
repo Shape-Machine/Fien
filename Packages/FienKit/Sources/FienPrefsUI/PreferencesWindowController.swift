@@ -39,7 +39,7 @@ public enum PreferencesTab: String, CaseIterable, Sendable {
         case .editor: ["font", "size", "ligatures", "line height", "tab", "spaces", "indent", "indentation", "wrap",
                        "rulers", "whitespace", "line numbers", "cursor", "blink", "scroll", "brackets", "trim",
                        "newline", "spell", "git gutter", "completion", "suggest", "words"]
-        case .appearance: ["dark", "light", "layout", "tabs", "vertical tabs", "sidebar", "left", "right", "top", "bottom"]
+        case .appearance: ["dark", "light", "interface font", "ui font", "font", "sidebar font", "row height", "line height", "density", "compact", "layout", "tabs", "vertical tabs", "sidebar", "left", "right", "top", "bottom"]
         case .themes: ["theme", "themes", "color", "colour", "scheme", "browse", "install", "marketplace", "open vsx",
                        "vs code", "vscode", "sublime", "tmtheme", "vsix", "import", "dark", "light"]
         case .keybindings: ["keys", "shortcut", "keymap", "binding", "chord"]

@@ -32,6 +32,16 @@ public final class CompletionController: NSObject {
     private var selectionObserver: UUID?
     private var resignObserver: (any NSObjectProtocol)?
     private var style: PopupStyle?
+    /// Query of the last filter pass for the current item set (nil = must filter). All refilter triggers
+    /// (selection observer, app-side textTyped/selectionChanged) funnel through `update()`, which skips the
+    /// pass when the query is unchanged, so each edit filters exactly once.
+    private var lastFilteredQuery: String?
+    /// Measured row widths by item index (cleared when items or fonts change).
+    private var rowWidthCache: [Int: CGFloat] = [:]
+    private var cachedListWidth: CGFloat?
+    /// Diagnostics for tests: filter passes run / rows measured since creation.
+    private(set) var filterPassCount = 0
+    private(set) var measuredRowCount = 0
 
     // Views
     private let panel = PopupPanel()
@@ -106,6 +116,9 @@ public final class CompletionController: NSObject {
         itemsGeneration += 1
         if !sameAnchor { placedAbove = nil }
         style = PopupStyle(view: view)
+        lastFilteredQuery = nil
+        rowWidthCache.removeAll(keepingCapacity: true)
+        cachedListWidth = nil
         isVisible = true
         installObservers()
         update()
@@ -180,13 +193,29 @@ public final class CompletionController: NSObject {
 
     private func update() {
         guard let query = currentQuery() else { hide(); return }
-        model.filter(query)
+        if query == lastFilteredQuery { return }
+        filterPassCount += 1
+        let change = model.filter(query)
+        lastFilteredQuery = query
         guard !model.filtered.isEmpty else { hide(); return }
         // After each keystroke the best match is selected (like Sublime / VS Code).
-        selectedRow = model.initialSelection
-        table.reloadData()
-        layoutAndPresent()
-        select(selectedRow, force: true)
+        let initial = model.initialSelection
+        switch change {
+        case .changed:
+            selectedRow = initial
+            cachedListWidth = nil
+            table.reloadData()
+            layoutAndPresent()
+            select(selectedRow, force: true)
+        case .highlightsOnly:
+            let visible = table.rows(in: table.visibleRect)
+            if visible.length > 0 {
+                table.reloadData(forRowIndexes: IndexSet(integersIn: visible.location..<(visible.location + visible.length)), columnIndexes: IndexSet(integer: 0))
+            }
+            select(initial)
+        case .unchanged:
+            select(initial)
+        }
     }
 
     private var selectedItemIndex: Int? {
@@ -220,6 +249,9 @@ public final class CompletionController: NSObject {
             let r = await resolve(item)
             guard let self, !Task.isCancelled, self.itemsGeneration == generation, self.isVisible else { return }
             self.model.replaceItem(at: idx, with: Self.merge(original: item, resolved: r))
+            self.rowWidthCache[idx] = nil
+            self.cachedListWidth = nil
+            self.lastFilteredQuery = nil
             self.resolved.insert(idx)
             if self.selectedItemIndex == idx { self.updateDocPane() }
         }
@@ -318,19 +350,28 @@ public final class CompletionController: NSObject {
 
     private func listWidth() -> CGFloat {
         guard let style else { return 300 }
+        if let cachedListWidth { return cachedListWidth }
         var w: CGFloat = 0
-        let font = style.boldFont
         for e in model.filtered.prefix(200) {
-            let item = model.items[e.index]
-            var lw = (item.label as NSString).size(withAttributes: [.font: font]).width
-            if let d = item.labelDetails?.detail { lw += (d as NSString).size(withAttributes: [.font: style.font]).width }
-            var dw: CGFloat = 0
-            if let d = CompletionCellView.detailText(for: item) {
-                dw = min(220, (d as NSString).size(withAttributes: [.font: style.font]).width) + 16
-            }
-            w = max(w, lw + dw)
+            w = max(w, rowWidth(e.index, style: style))
         }
-        return min(620, max(240, ceil(w) + Self.labelX + 16))
+        let result = min(620, max(240, ceil(w) + Self.labelX + 16))
+        cachedListWidth = result
+        return result
+    }
+
+    private func rowWidth(_ index: Int, style: PopupStyle) -> CGFloat {
+        if let w = rowWidthCache[index] { return w }
+        measuredRowCount += 1
+        let item = model.items[index]
+        var lw = (item.label as NSString).size(withAttributes: [.font: style.boldFont]).width
+        if let d = item.labelDetails?.detail { lw += (d as NSString).size(withAttributes: [.font: style.font]).width }
+        var dw: CGFloat = 0
+        if let d = CompletionCellView.detailText(for: item) {
+            dw = min(220, (d as NSString).size(withAttributes: [.font: style.font]).width) + 16
+        }
+        rowWidthCache[index] = lw + dw
+        return lw + dw
     }
 
     private func layoutAndPresent() {

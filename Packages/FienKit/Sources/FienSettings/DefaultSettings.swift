@@ -24,6 +24,12 @@ extension Settings {
       // Render programming ligatures when the font provides them (Fira Code, JetBrains Mono, …).
       "font_ligatures": true,
 
+      // ── Interface font ───────────────────────────────────────────────────
+      // Font family for the sidebar, tabs, palette, status and find bar. "" uses the system font.
+      "ui_font_family": "",
+      // Interface font size in points. Other interface text scales with it.
+      "ui_font_size": 13,
+
       // ── Indentation & wrapping ───────────────────────────────────────────
       // Width of a tab character, in columns.
       "tab_size": 4,
@@ -62,15 +68,17 @@ extension Settings {
 
       // ── Layout ───────────────────────────────────────────────────────────
       // Where editor tabs go: "left" or "right" (a vertical list), "top" or "bottom".
-      "tab_placement": "left",
+      "tab_placement": "top",
       // Which side of the window the file sidebar is on: "left" or "right".
       "sidebar_position": "left",
+      // Height of each file row in the sidebar, in points: 20 is compact, 24 regular, 30 roomy.
+      "sidebar_row_height": 24,
 
       // ── Themes ───────────────────────────────────────────────────────────
       // Theme used when macOS is in Light mode.
-      "theme_light": "Fien Light",
+      "theme_light": "GitHub Light Default",
       // Theme used when macOS is in Dark mode.
-      "theme_dark": "Fien Dark",
+      "theme_dark": "GitHub Dark Default",
 
       // ── Session ──────────────────────────────────────────────────────────
       // Quit without prompting; unsaved and untitled buffers are restored on next launch.
@@ -130,7 +138,7 @@ extension Settings {
     // Comments and trailing commas are allowed.
     {
       // "font_size": 14,
-      // "theme_dark": "Fien Dark",
+      // "theme_dark": "GitHub Dark Default",
       // "[markdown]": { "word_wrap": "on" },
     }
 

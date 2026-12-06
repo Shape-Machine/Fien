@@ -299,12 +299,20 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
         }
         dec.spellErrors = spell.errors[d.id] ?? []
         dec.wordHighlights = wordHighlights[editorViews.first { $0.value === v }?.key ?? ""] ?? []
+        // Called from EditorHost.updateNSView (possibly every keystroke): skip the redraw when nothing changed.
+        guard !Self.sameDecorations(v.decorations, dec) else { return }
         v.decorations = dec
+    }
+
+    static func sameDecorations(_ a: EditorDecorations, _ b: EditorDecorations) -> Bool {
+        a.diagnostics == b.diagnostics && a.gutterMarks == b.gutterMarks && a.findMatches == b.findMatches
+            && a.currentFindMatch == b.currentFindMatch && a.spellErrors == b.spellErrors
+            && a.wordHighlights == b.wordHighlights && a.snippetPlaceholders == b.snippetPlaceholders
     }
 
     private func selectionChanged(in v: EditorView) {
         if v === activeEditorView { ui.selectionRevision += 1 }
-        if let c = completions[editorViews.first { $0.value === v }?.key ?? ""], c.isVisible { c.refilter() }
+        // The completion popup refilters from its own selection observer (once per edit).
         scheduleWordHighlight(v)
     }
 

@@ -47,7 +47,20 @@ public final class EditorView: NSView {
     var markedBytes: Range<Int>?
     var markedSelectedOffset: Int = 0
     var observerIDs: [UUID] = []
-    var highlightCacheKey: (version: Int, range: Range<Int>)?
+    var highlightCacheKey: (version: Int, range: Range<Int>)? {
+        didSet { if highlightCacheKey == nil { highlightRevision &+= 1 } }
+    }
+    /// Bumped whenever cached highlights are discarded (reparse, new highlighter).
+    var highlightRevision = 0
+    // Draw caches (see EditorView+Draw.swift).
+    var visibleRowsCacheKey: VisibleRowsKey?
+    var visibleRowsCache: [VisibleRow] = []
+    var bracketCacheKey: (version: Int, head: Int)?
+    var bracketCache: (bracket: Int, target: Int)?
+    var gutterNumberCache: [GutterNumberKey: (line: CTLine, width: CGFloat)] = [:]
+    var gutterNumberGeneration = -1
+    var foldableCache: [Int: Bool] = [:]
+    var foldableCacheVersion = -1
     var highlightCache: [HighlightSpan] = []
     var hoverTimer: Timer?
     var lastHoverOffset: Int?
@@ -377,7 +390,8 @@ public final class EditorView: NSView {
     }
 
     func setNeedsDisplayForCarets() {
-        for s in editor.selections.all {
+        let lines = visibleLineRange
+        for s in editor.selections.all where lines.contains(editor.buffer.line(at: s.head)) {
             let (row, x) = rowAndX(forOffset: s.head)
             let r = NSRect(x: textOriginX + x - scrollX - 2, y: rowTop(row) - 1, width: 6, height: lineHeight + 2)
             setNeedsDisplay(r)
@@ -396,19 +410,51 @@ public final class EditorView: NSView {
         let br = editor.display.breaks(forLine: line, bytes: bytes)
         let sub = (br.starts.lastIndex { $0 <= col }) ?? 0
         let row = editor.display.row(forLine: line) + (editor.display.isHidden(line) ? 0 : sub)
-        let layout = rowLayout(line: line, subrow: sub, bytes: bytes, breaks: br, lineStart: start, spans: [])
+        let layout = geometryLayout(subrow: sub, bytes: bytes, breaks: br, lineStart: start)
         return (row, layout.x(forByte: col))
     }
 
-    func rowLayout(line: Int, subrow: Int, bytes: [UInt8], breaks: DisplayMap.WrapBreaks, lineStart: Int, spans: [HighlightSpan], bytesHash: Int? = nil) -> RowLayout {
+    private func rowBounds(subrow: Int, bytes: [UInt8], breaks: DisplayMap.WrapBreaks) -> (start: Int, end: Int, xOffset: CGFloat) {
         let s = min(subrow, breaks.starts.count - 1)
         let start = breaks.starts[s]
         let end = s + 1 < breaks.starts.count ? breaks.starts[s + 1] : bytes.count
         let xOff = s > 0 ? CGFloat(breaks.indent) * metrics.charWidth : 0
+        return (start, end, xOff)
+    }
+
+    static func hashBytes(_ bytes: [UInt8]) -> Int {
         var h = Hasher()
         h.combine(bytes)
-        return layoutCache.layout(line: line, subrow: s, bytes: bytes, bytesHash: bytesHash ?? h.finalize(), start: start, end: end, xOffset: xOff,
+        return h.finalize()
+    }
+
+    /// Layout for drawing a row with syntax highlighting.
+    func rowLayout(subrow: Int, bytes: [UInt8], breaks: DisplayMap.WrapBreaks, lineStart: Int, spans: [HighlightSpan], bytesHash: Int? = nil) -> RowLayout {
+        let b = rowBounds(subrow: subrow, bytes: bytes, breaks: breaks)
+        return layoutCache.layout(bytes: bytes, bytesHash: bytesHash ?? EditorView.hashBytes(bytes), start: b.start, end: b.end, xOffset: b.xOffset,
                                   spans: spans, lineStartOffset: lineStart, metrics: metrics, theme: theme, tabSize: editor.config.tabSize)
+    }
+
+    /// Layout for geometry (caret placement, hit testing): reuses the drawn layout when cached.
+    func geometryLayout(subrow: Int, bytes: [UInt8], breaks: DisplayMap.WrapBreaks, lineStart: Int, bytesHash: Int? = nil) -> RowLayout {
+        let b = rowBounds(subrow: subrow, bytes: bytes, breaks: breaks)
+        return layoutCache.geometryLayout(bytes: bytes, bytesHash: bytesHash ?? EditorView.hashBytes(bytes), start: b.start, end: b.end, xOffset: b.xOffset,
+                                          lineStartOffset: lineStart, spans: { [self] in lineSpansForGeometry(lineStart: lineStart, length: bytes.count) },
+                                          metrics: metrics, theme: theme, tabSize: editor.config.tabSize)
+    }
+
+    /// Highlights for one line, filtered the same way `collectVisibleRows` does (used on geometry misses).
+    private func lineSpansForGeometry(lineStart: Int, length: Int) -> [HighlightSpan] {
+        guard let h = highlighter, length < 1 << 20 else { return [] }
+        let lineEnd = lineStart + length
+        let lineRange = lineStart..<min(editor.buffer.length, lineEnd + 1)
+        let source: [HighlightSpan]
+        if let key = highlightCacheKey, key.version == editor.version, key.range.lowerBound <= lineStart, key.range.upperBound >= lineEnd {
+            source = highlightCache
+        } else {
+            source = h.highlights(in: lineRange)
+        }
+        return source.filter { $0.range.lowerBound <= lineEnd && $0.range.upperBound > lineStart }
     }
 
     /// Caret rectangle for an offset in view coordinates.
@@ -428,7 +474,7 @@ public final class EditorView: NSView {
         let start = buf.lineStart(line)
         let bytes = buf.lineBytes(line)
         let br = editor.display.breaks(forLine: line, bytes: bytes)
-        let layout = rowLayout(line: line, subrow: sub, bytes: bytes, breaks: br, lineStart: start, spans: [])
+        let layout = geometryLayout(subrow: sub, bytes: bytes, breaks: br, lineStart: start)
         let x = point.x - textOriginX + scrollX
         var col = layout.byte(forX: x)
         // Clicking past the end of a wrapped (non-last) row places the caret before the break.
