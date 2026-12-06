@@ -446,6 +446,9 @@ extension WorkspaceWindowController {
         item("Fold", "fold")
         item("Unfold All", "unfold_all")
         m.addItem(.separator())
+        item("Split Right", "split_right")
+        item("Split Down", "split_down")
+        m.addItem(.separator())
         item("Reveal in Side Bar", "reveal_in_side_bar")
         item("Copy File Path", "copy_path")
         return m

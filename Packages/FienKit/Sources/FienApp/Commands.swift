@@ -267,9 +267,9 @@ enum Commands {
         r.add("toggle_markdown_preview", "Markdown: Toggle Preview", "View", enabled: { $0.document != nil }) { ctx in ctx.window?.toggleMarkdownPreview() }
         r.add("set_layout", "Layout", "View", hidden: true) { ctx in ctx.window?.workspace.setLayout(columns: Int(ctx.args["columns"] ?? "1") ?? 1) }
         r.add("layout_single", "Layout: Single", "View") { ctx in ctx.window?.workspace.setLayout(columns: 1) }
-        r.add("layout_two_columns", "Layout: Two Columns", "View") { ctx in ctx.window?.workspace.splitAxis = .horizontal; ctx.window?.workspace.setLayout(columns: 2) }
-        r.add("layout_three_columns", "Layout: Three Columns", "View") { ctx in ctx.window?.workspace.splitAxis = .horizontal; ctx.window?.workspace.setLayout(columns: 3) }
-        r.add("layout_two_rows", "Layout: Two Rows", "View") { ctx in ctx.window?.workspace.splitAxis = .vertical; ctx.window?.workspace.setLayout(columns: 2) }
+        r.add("layout_two_columns", "Layout: Two Columns", "View") { ctx in ctx.window?.workspace.setLayout(columns: 2, axis: .horizontal) }
+        r.add("layout_three_columns", "Layout: Three Columns", "View") { ctx in ctx.window?.workspace.setLayout(columns: 3, axis: .horizontal) }
+        r.add("layout_two_rows", "Layout: Two Rows", "View") { ctx in ctx.window?.workspace.setLayout(columns: 2, axis: .vertical) }
         r.add("split_right", "Split Editor Right", "View") { ctx in ctx.window?.workspace.splitActive(axis: .horizontal); ctx.window?.focusEditor() }
         r.add("split_down", "Split Editor Down", "View") { ctx in ctx.window?.workspace.splitActive(axis: .vertical); ctx.window?.focusEditor() }
         r.add("focus_group", "Focus Group", "View", hidden: true) { ctx in

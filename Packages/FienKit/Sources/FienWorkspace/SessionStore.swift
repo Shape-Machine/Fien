@@ -28,6 +28,8 @@ public struct SessionState: Codable, Sendable {
         public var groups: [Group]
         public var activeGroup: Int
         public var splitAxis: SplitAxis
+        /// How the groups are split (absent in older sessions: all along `splitAxis`).
+        public var layout: SavedSplitNode?
         public var frame: String?
         public var sidebarVisible: Bool?
         public var panelVisible: Bool?
@@ -124,7 +126,7 @@ public final class SessionStore {
             return SessionState.Group(tabs: tabs, selectedIndex: sel)
         }
         return SessionState.Window(id: ws.id, rootPath: ws.rootURL?.path, groups: groups, activeGroup: ws.activeGroupIndex,
-                                   splitAxis: ws.splitAxis, frame: frame, sidebarVisible: sidebarVisible, panelVisible: panelVisible,
+                                   splitAxis: ws.splitAxis, layout: SavedSplitNode(ws.layout, ids: ws.groups.map(\.id)), frame: frame, sidebarVisible: sidebarVisible, panelVisible: panelVisible,
                                    extraRootPaths: ws.folders.count > 1 ? ws.folders.dropFirst().map(\.url.path) : nil,
                                    foldMemory: ws.foldMemory.isEmpty ? nil : ws.foldMemory,
                                    foldMemoryOrder: ws.foldMemory.isEmpty ? nil : ws.foldMemoryOrder)
@@ -180,6 +182,7 @@ public final class SessionStore {
                 ws.adopt(doc, inGroup: gi, select: g.selectedIndex == ti)
             }
         }
+        if let saved = w.layout { ws.storedLayout = saved.node(ids: ws.groups.map(\.id)) }
         ws.groups.removeAll { $0.tabs.isEmpty }
         if ws.groups.isEmpty { ws.groups = [EditorGroup()] }
         ws.activeGroupIndex = max(0, min(w.activeGroup, ws.groups.count - 1))

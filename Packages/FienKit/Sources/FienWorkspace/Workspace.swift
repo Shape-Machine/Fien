@@ -87,7 +87,15 @@ public final class Workspace: Identifiable {
     public var folderURLs: [URL] { folders.map(\.url) }
     public var groups: [EditorGroup] = [EditorGroup()]
     public var activeGroupIndex = 0
+    /// Direction for groups added without an explicit split (moving a tab to a new group).
     public var splitAxis: SplitAxis = .horizontal
+    /// The split tree as last set; `layout` reconciles it with `groups`.
+    var storedLayout: SplitNode?
+    /// How `groups` are arranged on screen. Always contains exactly the groups in `groups`.
+    public var layout: SplitNode {
+        let ids = groups.map(\.id)
+        return (storedLayout ?? .split(splitAxis, ids.map { .group($0) })).reconciled(with: ids, axis: splitAxis)
+    }
     public let settingsStore: SettingsStore
     /// Relative paths of project files, for Goto Anything.
     public private(set) var fileIndex: [WalkedFile] = []
@@ -351,12 +359,12 @@ public final class Workspace: Identifiable {
             doc = try Document.open(url: url, settings: settings)
             attach(doc)
             applyInitialFolds(doc)
-            // Replace a pristine untitled tab, like most editors.
-            if group.tabs.count == 1, let only = group.tabs.first, only.url == nil, !only.isDirty, only.editor.buffer.length == 0 {
-                close(only, in: group, force: true)
-            }
+            // Replace a pristine untitled tab, like most editors. Add the file first: closing the
+            // group's only tab would remove the group itself (and the file would land nowhere).
+            let pristine = group.tabs.count == 1 ? group.tabs.first.flatMap { $0.url == nil && !$0.isDirty && $0.editor.buffer.length == 0 ? $0 : nil } : nil
             let insertAt = group.selected.flatMap { s in group.tabs.firstIndex { $0.id == s.id } }.map { $0 + 1 } ?? group.tabs.count
             group.tabs.insert(doc, at: min(insertAt, group.tabs.count))
+            if let pristine { close(pristine, in: group, force: true) }
         }
         group.select(doc)
         if activate, let gi2 = groups.firstIndex(where: { $0.id == group.id }) { activeGroupIndex = gi2 }
@@ -481,15 +489,29 @@ public final class Workspace: Identifiable {
 
     // MARK: Splits
 
+    /// Splits the active group: a new group showing the active document opens to its right
+    /// (`.horizontal`) or below it (`.vertical`). Other groups keep their arrangement.
     public func splitActive(axis: SplitAxis? = nil) {
-        if let axis { splitAxis = axis }
+        let axis = axis ?? splitAxis
+        let current = layout
+        let active = activeGroup
         let g = EditorGroup()
         if let d = activeDocument {
             g.tabs.append(d)
             g.select(d)
         }
-        groups.insert(g, at: activeGroupIndex + 1)
-        activeGroupIndex += 1
+        storedLayout = current.inserting(g.id, after: active.id, axis: axis)
+        let i = groups.firstIndex { $0.id == active.id } ?? activeGroupIndex
+        groups.insert(g, at: i + 1)
+        activeGroupIndex = i + 1
+    }
+
+    /// Arranges the groups in `columns` equal panes along `axis`, merging extra groups' tabs
+    /// into the last one.
+    public func setLayout(columns: Int, axis: SplitAxis) {
+        splitAxis = axis
+        setLayout(columns: columns)
+        storedLayout = .split(axis, groups.map { .group($0.id) })
     }
 
     public func setLayout(columns: Int) {

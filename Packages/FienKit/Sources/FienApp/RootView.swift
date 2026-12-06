@@ -153,21 +153,43 @@ struct EditorArea: View {
             if groups.count == 1, let g = groups.first {
                 // No split view for one group: AppKit split panes re-apply the title bar inset.
                 GroupView(controller: controller, group: g, colors: colors)
-            } else if ws.splitAxis == .horizontal {
-                HSplitView {
-                    ForEach(groups) { g in
-                        GroupView(controller: controller, group: g, colors: colors, isTitleRow: true,
-                                  isLeading: g.id == groups.first?.id)
-                            .frame(minWidth: 200)
-                    }
-                }
             } else {
-                VSplitView {
-                    ForEach(groups) { g in
-                        GroupView(controller: controller, group: g, colors: colors, isTitleRow: g.id == groups.first?.id,
-                                  isLeading: true)
-                            .frame(minHeight: 120)
-                    }
+                EditorSplit(controller: controller, node: ws.layout, colors: colors, touchesTop: true, touchesLeading: true)
+            }
+        }
+    }
+}
+
+/// One node of the split tree: a group, or a row/column of nested nodes.
+struct EditorSplit: View {
+    let controller: WorkspaceWindowController
+    let node: SplitNode
+    let colors: ThemeColors
+    /// This node touches the top of the window.
+    let touchesTop: Bool
+    /// This node touches the left edge of the editor area.
+    let touchesLeading: Bool
+
+    var body: some View {
+        switch node {
+        case .group(let id):
+            if let g = controller.workspace.groups.first(where: { $0.id == id }) {
+                GroupView(controller: controller, group: g, colors: colors, isTitleRow: touchesTop, isLeading: touchesLeading)
+            }
+        case .split(.horizontal, let children):
+            HSplitView {
+                ForEach(Array(children.enumerated()), id: \.element.id) { i, child in
+                    EditorSplit(controller: controller, node: child, colors: colors,
+                                touchesTop: touchesTop, touchesLeading: touchesLeading && i == 0)
+                        .frame(minWidth: 200)
+                }
+            }
+        case .split(.vertical, let children):
+            VSplitView {
+                ForEach(Array(children.enumerated()), id: \.element.id) { i, child in
+                    EditorSplit(controller: controller, node: child, colors: colors,
+                                touchesTop: touchesTop && i == 0, touchesLeading: touchesLeading)
+                        .frame(minHeight: 120)
                 }
             }
         }
