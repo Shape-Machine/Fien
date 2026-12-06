@@ -380,3 +380,39 @@ public enum FuzzyMatcher {
         return FuzzyMatch(score: total, matchedIndices: indices)
     }
 }
+
+extension FuzzyMatcher {
+    /// True when every matched character starts a word or directly follows the previous matched
+    /// character, as in VS Code's command palette. "sort" fits "Sort Lines" and "Select or Browse
+    /// Themes" but not "Close Other Tabs" (the "s" and "r" sit inside words). Used for lists of
+    /// titles, where letters scattered inside words are noise; file paths keep full fuzzy matching.
+    public static func isWordwise(_ match: FuzzyMatch, in candidate: String) -> Bool {
+        let chars = Array(candidate)
+        var previous = -2
+        for i in match.matchedIndices {
+            guard i < chars.count else { return false }
+            let startsWord: Bool = {
+                guard i > 0 else { return true }
+                let p = chars[i - 1], c = chars[i]
+                if !(p.isLetter || p.isNumber) { return true }
+                if p.isLowercase && c.isUppercase { return true }
+                if p.isLetter && c.isNumber { return true }
+                return false
+            }()
+            if !(startsWord || i == previous + 1) { return false }
+            previous = i
+        }
+        return true
+    }
+}
+
+extension FuzzyMatcher {
+    /// Ranks titles (commands, themes, symbols, list items) for a palette: fuzzy ranking, keeping
+    /// only word-wise matches (see `isWordwise`) unless none are, in which case the fuzzy results
+    /// are returned so a sloppy query still finds something.
+    public static func rankTitles(query: String, titles: [String], limit: Int) -> [(index: Int, match: FuzzyMatch)] {
+        let ranked = rank(query: query, candidates: titles, limit: limit)
+        let wordwise = ranked.filter { isWordwise($0.match, in: titles[$0.index]) }
+        return wordwise.isEmpty ? ranked : wordwise
+    }
+}

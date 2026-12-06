@@ -353,13 +353,24 @@ final class PaletteModel {
         }
     }
 
+    /// Goto Anything listing files (not one of its `>`, `@`, `:` or `#` prefixes).
+    private var isFileMode: Bool {
+        if case .files = effectiveMode().0 { return true }
+        return false
+    }
+
     private func isMode(_ m: PaletteMode) -> Bool {
         if case .commands = mode, case .commands = m { return true }
         return false
     }
 
     private func rank(_ items: [PaletteItem], _ q: String) {
-        let ranked = FuzzyMatcher.rank(query: q, candidates: items.map(\.title), limit: 300)
+        let titles = items.map(\.title)
+        // File paths keep full fuzzy matching; titles drop letters scattered inside words,
+        // so "sort" doesn't list "Close Other Tabs".
+        let ranked = isFileMode
+            ? FuzzyMatcher.rank(query: q, candidates: titles, limit: 300)
+            : FuzzyMatcher.rankTitles(query: q, titles: titles, limit: 300)
         results = ranked.map { RankedItem(item: items[$0.index], matched: $0.match.matchedIndices) }
         let old = selected
         selected = min(selected, max(0, results.count - 1))
@@ -454,8 +465,9 @@ struct PaletteView: View {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(model.results.enumerated()), id: \.element.id) { i, r in
+                                // Identity is the item alone (no index-based `.id`): with index ids the
+                                // lazy stack reused rows from the previous query and showed stale titles.
                                 PaletteRow(item: r, isSelected: i == model.selected)
-                                    .id(i)
                                     .contentShape(Rectangle())
                                     .onTapGesture { model.selected = i; model.commit() }
                             }
@@ -463,7 +475,9 @@ struct PaletteView: View {
                         .padding(.vertical, 4)
                     }
                     .frame(maxHeight: 380)
-                    .onChange(of: model.selected) { _, s in proxy.scrollTo(s) }
+                    .onChange(of: model.selected) { _, s in
+                        if s < model.results.count { proxy.scrollTo(model.results[s].id) }
+                    }
                 }
             }
         }
