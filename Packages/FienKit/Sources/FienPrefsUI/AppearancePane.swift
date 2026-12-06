@@ -6,7 +6,7 @@ import FienTheme
 
 struct AppearancePane: View {
     let model: PreferencesModel
-    @State private var families: [String] = []
+    @State private var families: [String] = FontLists.ready?.families ?? []
 
     var body: some View {
         let store = model.settings
@@ -83,7 +83,7 @@ struct AppearancePane: View {
             }
             .formStyle(.grouped)
         }
-        .onAppear { if families.isEmpty { families = NSFontManager.shared.availableFontFamilies.filter { !$0.hasPrefix(".") } } }
+        .task { if families.isEmpty { families = await FontLists.load().families } }
     }
 
     @ViewBuilder

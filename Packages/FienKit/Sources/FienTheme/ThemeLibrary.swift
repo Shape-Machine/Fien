@@ -196,6 +196,12 @@ public final class ThemeLibrary: @unchecked Sendable {
         return try? dec.decode(ThemePackageManifest.self, from: data)
     }
 
+    /// Parses the user themes on a background thread, so the first lookup on the main thread
+    /// (such as the Settings theme pickers) finds them cached instead of decoding every file.
+    public func prewarm() {
+        Task.detached(priority: .utility) { [self] in _ = userThemes() }
+    }
+
     /// Drops cached user themes so the next lookup re-reads the directory.
     public func reload() {
         lock.lock(); fileCache.removeAll(); lastScan = nil; lock.unlock()

@@ -73,6 +73,8 @@ final class PreferencesModel {
     let onRestartServers: () -> Void
     /// The theme being previewed from the Themes page, if any.
     var previewing: (entryID: String, theme: Theme)?
+    /// Settings pages already built, kept while the Settings tab is hidden (see `PaneHost`).
+    @ObservationIgnored let paneCache = PaneHost.Cache()
 
     init(settings: SettingsStore, keymap: KeymapStore, themeStore: ThemeStore, servers: ServerManager,
          onOpenFile: @escaping (URL) -> Void, onThemesChanged: @escaping () -> Void,
@@ -126,6 +128,8 @@ public final class PreferencesController {
         model = PreferencesModel(settings: settings, keymap: keymap, themeStore: themeStore, servers: servers,
                                  onOpenFile: onOpenFile, onThemesChanged: onThemesChanged,
                                  onPreviewTheme: onPreviewTheme, onRestartServers: onRestartServers)
+        FontLists.prewarm()
+        themeStore.library.prewarm()
     }
 
     /// Ends a theme preview started from the Themes page (e.g. when the Settings tab closes).
@@ -191,25 +195,12 @@ struct PreferencesRootView: View {
             .padding(12)
             .frame(width: 210)
             Divider()
-            pane(for: model.selectedTab)
-                .id(model.selectedTab)
+            PaneHost(model: model, selected: model.selectedTab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onChange(of: query) { _, _ in
             if let first = visibleTabs.first, !visibleTabs.contains(model.selectedTab) { model.selectedTab = first }
         }
         .onSubmit { if let first = visibleTabs.first { model.selectedTab = first } }
-    }
-
-    @ViewBuilder
-    private func pane(for tab: PreferencesTab) -> some View {
-        switch tab {
-        case .general: GeneralPane(model: model)
-        case .editor: EditorPane(model: model)
-        case .appearance: AppearancePane(model: model)
-        case .themes: ThemesPane(model: model)
-        case .keybindings: KeybindingsPane(model: model)
-        case .languageServers: LanguageServersPane(model: model)
-        }
     }
 }

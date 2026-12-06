@@ -93,6 +93,20 @@ public final class AppController: NSObject, NSApplicationDelegate {
                     w.palette.move(Int(id.dropFirst("palette_move:".count)) ?? 1)
                     continue
                 }
+                if id.hasPrefix("prefs_tab:"), let tab = PreferencesTab(rawValue: String(id.dropFirst("prefs_tab:".count))) {
+                    // Times switching the Settings page until the window has laid out and drawn.
+                    let start = CFAbsoluteTimeGetCurrent()
+                    showPreferences(tab: tab)
+                    w.window?.contentView?.layoutSubtreeIfNeeded()
+                    w.window?.displayIfNeeded()
+                    let sync = (CFAbsoluteTimeGetCurrent() - start) * 1000
+                    DispatchQueue.main.async {
+                        w.window?.displayIfNeeded()
+                        let total = (CFAbsoluteTimeGetCurrent() - start) * 1000
+                        FileHandle.standardError.write("DUMP prefs_tab \(tab.rawValue) sync=\(Int(sync))ms total=\(Int(total))ms\n".data(using: .utf8)!)
+                    }
+                    continue
+                }
                 if id.hasPrefix("palette_query:") {
                     w.palette.query = String(id.dropFirst("palette_query:".count))
                     let titles = w.palette.results.map(\.item.title)

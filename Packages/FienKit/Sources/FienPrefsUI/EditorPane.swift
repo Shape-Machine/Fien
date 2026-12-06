@@ -5,12 +5,7 @@ import FienSettings
 struct EditorPane: View {
     let model: PreferencesModel
 
-    @State private var fonts: [FontChoice] = []
-
-    struct FontChoice: Hashable {
-        let postScriptName: String
-        let displayName: String
-    }
+    @State private var fonts: [FontLists.FontChoice] = FontLists.ready?.fixedPitch ?? []
 
     var body: some View {
         let store = model.settings
@@ -87,7 +82,7 @@ struct EditorPane: View {
             }
             .formStyle(.grouped)
         }
-        .onAppear { if fonts.isEmpty { fonts = Self.fixedPitchFonts() } }
+        .task { if fonts.isEmpty { fonts = await FontLists.load().fixedPitch } }
     }
 
     /// Turns one `fold_on_open` mode on or off, keeping the others.
@@ -118,16 +113,5 @@ struct EditorPane: View {
     private var fontSelection: Binding<String> {
         let store = model.settings
         return Binding(get: { store.settings.fontFamily }, set: { store.update(\.fontFamily, $0) })
-    }
-
-    static func fixedPitchFonts() -> [FontChoice] {
-        let names = NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? []
-        var seen = Set<String>()
-        var out: [FontChoice] = []
-        for name in names where !name.hasPrefix(".") && seen.insert(name).inserted {
-            let display = NSFont(name: name, size: 12)?.displayName ?? name
-            out.append(FontChoice(postScriptName: name, displayName: display))
-        }
-        return out.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
     }
 }

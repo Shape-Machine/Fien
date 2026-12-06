@@ -308,6 +308,24 @@ import Testing
         #expect(lib.loadErrors["broken.json"] != nil)
     }
 
+    @Test func prewarmParsesUserThemesOffTheCaller() async throws {
+        // Settings prewarms the user themes so its first theme picker doesn't decode every file
+        // on the main thread.
+        let src = try tempDir(), dst = try tempDir().appendingPathComponent("Themes")
+        let lib = ThemeLibrary(userThemesDirectory: dst)
+        let jsonURL = src.appendingPathComponent("test-color-theme.json")
+        try Data(ThemeLoadingTests.vscode.utf8).write(to: jsonURL)
+        try lib.importTheme(from: jsonURL)
+        lib.reload()
+        lib.scanInterval = 60
+        let before = lib.scanCount
+        lib.prewarm()
+        for _ in 0..<200 where lib.scanCount == before { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(lib.scanCount == before + 1)
+        #expect(lib.availableThemeNames.contains("Test VS"))
+        #expect(lib.scanCount == before + 1)
+    }
+
     @Test func lookupsReuseOneFolderScan() throws {
         // Theme lookups run on every settings change, palette arrow key and gallery render: they must
         // not list the folder and decode every manifest each time.
