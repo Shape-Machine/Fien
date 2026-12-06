@@ -16,6 +16,15 @@ import TSMarkdownInline
 import TSYAML
 import TSTOML
 import TSC
+import TSHTMLDjango
+import TSJinja
+import TSJinjaInline
+import TSEmbeddedTemplate
+import TSTwig
+import TSBlade
+import TSLiquid
+import TSGlimmer
+import TSGoTemplate
 
 /// A loaded Tree-sitter grammar with its queries.
 public final class SyntaxGrammar: @unchecked Sendable {
@@ -68,6 +77,18 @@ public enum GrammarRegistry {
         case "yaml": return (tree_sitter_yaml(), false)
         case "toml": return (tree_sitter_toml(), false)
         case "c": return (tree_sitter_c(), false)
+        // Templating languages (queries adapted from nvim-treesitter: later patterns win).
+        // Some grammars serve several languages, each with its own query folder: ERB and EJS
+        // embed different code, and Go templates are written in HTML or YAML.
+        case "htmldjango": return (tree_sitter_htmldjango(), true)
+        case "jinja": return (tree_sitter_jinja(), true)
+        case "jinja_inline": return (tree_sitter_jinja_inline(), true)
+        case "erb", "ejs": return (tree_sitter_embedded_template(), true)
+        case "twig": return (tree_sitter_twig(), true)
+        case "blade": return (tree_sitter_blade(), true)
+        case "liquid": return (tree_sitter_liquid(), true)
+        case "glimmer": return (tree_sitter_glimmer(), true)
+        case "gotmpl", "gotmpl_yaml": return (tree_sitter_gotmpl(), true)
         default: return nil
         }
     }
@@ -102,6 +123,15 @@ public enum GrammarRegistry {
         case "yaml", "yml": return "yaml"
         case "toml": return "toml"
         case "c", "h", "cpp", "c++", "objc", "objective-c", "cc": return "c"
+        case "jinja_inline": return "jinja_inline"
+        case "htmldjango", "django": return "htmldjango"
+        case "jinja", "jinja2", "nunjucks": return "jinja"
+        case "twig": return "twig"
+        case "liquid": return "liquid"
+        case "handlebars", "hbs", "glimmer", "mustache": return "glimmer"
+        case "erb": return "erb"
+        case "ejs": return "ejs"
+        case "gotmpl", "gohtml": return "gotmpl"
         default: return nil
         }
     }

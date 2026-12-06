@@ -419,10 +419,41 @@ extension Editor {
         guard !text.isEmpty else { return }
         let bytes = Array(text.utf8)
         if config.autoCloseBrackets, bytes.count == 1 || text.count == 1 {
+            if handleTemplateTag(text) { return }
             if handleAutoPair(text) { return }
         }
         replaceSelections(with: Array(repeating: text, count: selections.count), kind: .typing)
         if config.autoIndent, let last = text.last, "})]".contains(last) || text == ":" { reindentAfterCloser() }
+    }
+
+    /// Typing the last character of a template tag opener closes the tag around the caret:
+    /// `{` then `%` gives `{% | %}` (replacing the `}` auto-closed after the `{`).
+    private func handleTemplateTag(_ text: String) -> Bool {
+        let sels = selections.all
+        guard sels.allSatisfy(\.isEmpty) else { return false }
+        for (open, close) in language.templateTags {
+            let trigger = open.trimmingCharacters(in: .whitespaces)
+            guard trigger.hasSuffix(text), trigger.count > 1 else { continue }
+            let before = Array(trigger.dropLast().utf8)
+            guard sels.allSatisfy({ s in s.head >= before.count && buffer.bytes(in: (s.head - before.count)..<s.head) == before }) else { continue }
+            // The closer auto-inserted after the opener's first character, if it's there.
+            let autoClose = language.autoClosePairs.first { $0.0 == String(trigger.prefix(1)) }?.1
+            var edits: [TextEdit] = []
+            var newSels: [Selection] = []
+            var delta = 0
+            for s in sels {
+                var upper = s.head
+                if let a = autoClose, nextText(at: s.head, length: a.utf8.count) == a { upper += a.utf8.count }
+                let start = s.head - before.count
+                let ins = open + close
+                edits.append(TextEdit(range: start..<upper, string: ins))
+                newSels.append(Selection(caret: start + delta + open.utf8.count))
+                delta += ins.utf8.count - (upper - start)
+            }
+            transact(edits, selections: SelectionSet(newSels), kind: .typing)
+            return true
+        }
+        return false
     }
 
     private func handleAutoPair(_ text: String) -> Bool {
@@ -853,7 +884,9 @@ extension Editor {
     /// Cmd+/: toggle line comments (block comment fallback).
     public func toggleLineComment() {
         guard let token = language.lineComment else {
-            toggleBlockComment()
+            // A selection inside one line is wrapped; otherwise whole lines get block comments.
+            let partial = selections.all.contains { !$0.isEmpty && buffer.line(at: $0.lower) == buffer.line(at: $0.upper) }
+            if partial || language.blockComment == nil { toggleBlockComment() } else { toggleLineBlockComment() }
             return
         }
         let lines = selectedLines
@@ -885,6 +918,39 @@ extension Editor {
                 edits.append(TextEdit(range: (s + minIndent)..<(s + minIndent), text: tok + [32]))
             }
         }
+        transact(edits, kind: .other)
+    }
+
+    /// Comments each selected line with the block delimiters (`{# line #}`), or uncomments them
+    /// when every non-blank line is already wrapped.
+    func toggleLineBlockComment() {
+        guard let (open, close) = language.blockComment else { return }
+        let o = Array(open.utf8), c = Array(close.utf8)
+        let isSpace: (UInt8) -> Bool = { $0 == 32 || $0 == 9 || $0 == 13 }
+        // (line start, content range within the line) for each non-blank line.
+        let lines: [(start: Int, lo: Int, hi: Int, bytes: [UInt8])] = selectedLines.compactMap { l in
+            let b = buffer.lineBytes(l)
+            guard let lo = b.firstIndex(where: { !isSpace($0) }), let last = b.lastIndex(where: { !isSpace($0) }) else { return nil }
+            return (buffer.lineStart(l), lo, last + 1, b)
+        }
+        guard !lines.isEmpty else { toggleBlockComment(); return }
+        let all = lines.allSatisfy { x in
+            let t = x.bytes[x.lo..<x.hi]
+            return t.count >= o.count + c.count && t.starts(with: o) && t.suffix(c.count).elementsEqual(c)
+        }
+        var edits: [TextEdit] = []
+        for x in lines {
+            if all {
+                var a = x.lo + o.count, z = x.hi - c.count
+                if a < z, x.bytes[a] == 32 { a += 1 }
+                if z > a, x.bytes[z - 1] == 32 { z -= 1 }
+                edits.append(TextEdit(range: (x.start + x.lo)..<(x.start + x.hi), text: Array(x.bytes[a..<z])))
+            } else {
+                edits.append(TextEdit(range: (x.start + x.hi)..<(x.start + x.hi), text: [32] + c))
+                edits.append(TextEdit(range: (x.start + x.lo)..<(x.start + x.lo), text: o + [32]))
+            }
+        }
+        edits.sort { $0.range.lowerBound < $1.range.lowerBound }
         transact(edits, kind: .other)
     }
 

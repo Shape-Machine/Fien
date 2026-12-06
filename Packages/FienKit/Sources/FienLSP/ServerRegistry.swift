@@ -105,6 +105,12 @@ public enum ServerRegistry {
             install: .npm(packages: ["pyright"], binName: "pyright-langserver"),
             homepage: URL(string: "https://github.com/microsoft/pyright")),
         ServerDefinition(
+            id: "djlsp", name: "Django Template LSP",
+            languages: ["django-html"],
+            executableNames: ["djlsp"],
+            install: .system(hint: "Install it with Python: pipx install django-template-lsp (or uv tool install django-template-lsp)."),
+            homepage: URL(string: "https://github.com/fourdigits/django-template-lsp")),
+        ServerDefinition(
             id: "gopls", name: "gopls",
             languages: ["go", "gomod", "gowork"],
             executableNames: ["gopls"],

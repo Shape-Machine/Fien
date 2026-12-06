@@ -92,6 +92,8 @@ public struct Settings: Sendable, Hashable {
     public var fileExcludePatterns: [String] = [".git", ".DS_Store", ".svn", ".hg"]
     public var searchExcludePatterns: [String] = ["node_modules", ".build", "build", "dist", "DerivedData"]
     public var respectGitignore: Bool = true
+    /// Glob pattern → language id or name, e.g. "*.html": "django-html", "templates/**/*.txt": "jinja".
+    public var fileAssociations: FileAssociations = FileAssociations()
     // Prose
     public var spellCheck: Bool = true
     public var markdownPreviewFontSize: Double = 15
@@ -238,6 +240,7 @@ public struct Settings: Sendable, Hashable {
         field("file_exclude_patterns", \.fileExcludePatterns),
         field("search_exclude_patterns", \.searchExcludePatterns),
         field("respect_gitignore", \.respectGitignore),
+        field("file_associations", \.fileAssociations),
         field("spell_check", \.spellCheck),
         field("markdown_preview_font_size", \.markdownPreviewFontSize),
         field("terminal_shell", \.terminalShell),
@@ -341,6 +344,20 @@ extension RenderWhitespace: SettingValue {
         self = w
     }
     var jsonValue: JSONValue { .string(rawValue) }
+}
+
+/// The `file_associations` setting: glob pattern → language id or name.
+public struct FileAssociations: Sendable, Hashable {
+    public var patterns: [String: String]
+    public init(_ patterns: [String: String] = [:]) { self.patterns = patterns }
+}
+
+extension FileAssociations: SettingValue {
+    init?(jsonValue v: JSONValue) {
+        guard let o = v.objectValue else { return nil }
+        self.init(o.compactMapValues(\.stringValue))
+    }
+    var jsonValue: JSONValue { .object(patterns.mapValues { .string($0) }) }
 }
 
 extension Dictionary: SettingValue where Key == String, Value == LSPServerOverride {

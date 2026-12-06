@@ -5,14 +5,20 @@ let grammarNames = [
     "TSSwift", "TSJavaScript", "TSTypeScript", "TSTSX", "TSPython", "TSGo", "TSRust",
     "TSJSON", "TSHTML", "TSCSS", "TSBash", "TSMarkdown", "TSMarkdownInline", "TSYAML",
     "TSTOML", "TSC",
+    // Templating languages.
+    "TSHTMLDjango", "TSJinja", "TSJinjaInline", "TSEmbeddedTemplate", "TSTwig", "TSBlade", "TSLiquid",
+    "TSGlimmer", "TSGoTemplate",
 ]
+
+/// Grammars with no external scanner.
+let parserOnly: Set<String> = ["TSJSON", "TSGo", "TSC", "TSHTMLDjango", "TSEmbeddedTemplate", "TSTwig", "TSGoTemplate"]
 
 let grammarTargets: [Target] = grammarNames.map { name in
     .target(
         name: name,
         path: "Sources/Grammars/\(name)",
         exclude: [],
-        sources: ["parser.c"] + (["TSJSON", "TSGo", "TSC"].contains(name) ? [] : ["scanner.c"]),
+        sources: ["parser.c"] + (parserOnly.contains(name) ? [] : ["scanner.c"]),
         publicHeadersPath: "include",
         cSettings: [.headerSearchPath("."), .unsafeFlags(["-w", "-O2"])]
     )

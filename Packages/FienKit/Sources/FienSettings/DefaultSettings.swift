@@ -101,6 +101,10 @@ extension Settings {
       "search_exclude_patterns": ["node_modules", ".build", "build", "dist", "DerivedData"],
       // Skip files ignored by .gitignore in the sidebar, Go to File and Find in Files.
       "respect_gitignore": true,
+      // Pick the language for files by pattern, when Fien guesses wrong. A pattern without "/"
+      // matches the file name, one with "/" the end of the path; the value is a language id or
+      // name. Example: { "*.html": "django-html", "emails/**/*.txt": "jinja" }.
+      "file_associations": {},
 
       // ── Prose ────────────────────────────────────────────────────────────
       // Check spelling in prose files, comments and strings.

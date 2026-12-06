@@ -44,13 +44,16 @@ public final class Document: Identifiable {
     /// True while the document has unsaved changes recovered from hot exit.
     public var restoredFromHotExit = false
     @ObservationIgnored var observer: UUID?
+    /// The `file_associations` the language was detected with.
+    @ObservationIgnored var fileAssociations: FileAssociations
     @ObservationIgnored public var onChange: ((EditorChange) -> Void)?
 
     public init(id: UUID = UUID(), url: URL?, untitledName: String = "Untitled", loaded: LoadedText, settings: Settings) {
         self.id = id
         self.url = url
         self.untitledName = untitledName
-        let lang = url.map { LanguageRegistry.detect(fileName: $0.lastPathComponent, firstLine: loaded.buffer.lineCount > 0 ? String(loaded.buffer.lineString(0).prefix(200)) : nil) } ?? .plainText
+        self.fileAssociations = settings.fileAssociations
+        let lang = url.map { Document.detectLanguage(path: $0.path, buffer: loaded.buffer, associations: settings.fileAssociations) } ?? .plainText
         self.language = lang
         self.encoding = loaded.encoding
         self.lineEnding = loaded.lineEnding
@@ -94,6 +97,11 @@ public final class Document: Identifiable {
         c.trimTrailingWhitespaceOnSave = s.trimTrailingWhitespaceOnSave
         c.ensureNewlineAtEOF = s.ensureNewlineAtEOF
         return c
+    }
+
+    static func detectLanguage(path: String, buffer: TextBuffer, associations: FileAssociations) -> Language {
+        LanguageRegistry.detect(path: path, head: buffer.string(in: 0..<min(buffer.length, 8192)),
+                                associations: associations.patterns)
     }
 
     func setupHighlighter(settings: Settings) {
@@ -142,6 +150,13 @@ public final class Document: Identifiable {
 
     /// Applies settings changes (indentation, auto-close, syntax limits).
     public func apply(settings: Settings) {
+        if settings.fileAssociations != fileAssociations {
+            fileAssociations = settings.fileAssociations
+            if let url {
+                let lang = Document.detectLanguage(path: url.path, buffer: editor.buffer, associations: fileAssociations)
+                if lang.id != language.id { setLanguage(lang, settings: settings); return }
+            }
+        }
         let resolved = settings.resolved(forLanguage: language.id)
         var c = Document.editorConfig(resolved)
         if !resolved.detectIndentation || url == nil {
@@ -181,7 +196,7 @@ public final class Document: Identifiable {
         let renamed = target != url
         url = target
         if renamed {
-            let lang = LanguageRegistry.detect(fileName: target.lastPathComponent, firstLine: editor.buffer.lineString(0))
+            let lang = Document.detectLanguage(path: target.path, buffer: editor.buffer, associations: fileAssociations)
             if lang.id != language.id { language = lang; editor.language = lang }
         }
         fileModificationDate = (try? FileManager.default.attributesOfItem(atPath: target.path))?[.modificationDate] as? Date

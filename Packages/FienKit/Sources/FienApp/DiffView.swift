@@ -148,7 +148,9 @@ final class DiffModel {
         newLines = nl
         oldLineStarts = Self.starts(ol)
         newLineStarts = Self.starts(nl)
-        let grammar = LanguageRegistry.detect(fileName: spec.fileName, firstLine: nl.first.map { String($0.prefix(200)) }).grammar
+        let grammar = LanguageRegistry.detect(path: spec.repoRoot.appendingPathComponent(spec.path).path,
+                                              head: String(nt.prefix(8192)),
+                                              associations: controller?.workspace.settings.fileAssociations.patterns ?? [:]).grammar
         oldHighlighter = grammar.flatMap { SyntaxHighlighter(grammarName: $0, buffer: TextBuffer(ot)) }
         newHighlighter = grammar.flatMap { SyntaxHighlighter(grammarName: $0, buffer: TextBuffer(nt)) }
         self.hunks = hunks

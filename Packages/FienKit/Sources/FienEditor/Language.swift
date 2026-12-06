@@ -18,13 +18,16 @@ public struct Language: Sendable, Hashable, Identifiable {
     /// Lines starting with one of these (after whitespace) dedent.
     public let dedentStart: [String]
     public let isProse: Bool
+    /// Template tags closed when the opener is typed: (`"{% "`, `" %}"`) turns `{%` into
+    /// `{% | %}`. Spaces in the strings are inserted too.
+    public let templateTags: [(String, String)]
 
     public init(id: String, name: String, extensions: [String] = [], fileNames: [String] = [], shebangs: [String] = [],
                 lineComment: String? = nil, blockComment: (String, String)? = nil,
                 brackets: [(String, String)] = [("(", ")"), ("[", "]"), ("{", "}")],
                 autoClosePairs: [(String, String)] = [("(", ")"), ("[", "]"), ("{", "}"), ("\"", "\""), ("'", "'")],
                 grammar: String? = nil, indentAfter: [String] = ["{", "(", "["], dedentStart: [String] = ["}", ")", "]"],
-                isProse: Bool = false) {
+                isProse: Bool = false, templateTags: [(String, String)] = []) {
         self.id = id
         self.name = name
         self.extensions = extensions
@@ -38,6 +41,7 @@ public struct Language: Sendable, Hashable, Identifiable {
         self.indentAfter = indentAfter
         self.dedentStart = dedentStart
         self.isProse = isProse
+        self.templateTags = templateTags
     }
 
     public static func == (a: Language, b: Language) -> Bool { a.id == b.id }
@@ -105,8 +109,42 @@ public enum LanguageRegistry {
         Language(id: "diff", name: "Diff", extensions: ["diff", "patch"], indentAfter: [], dedentStart: []),
         Language(id: "git-commit", name: "Git Commit Message", fileNames: ["COMMIT_EDITMSG", "MERGE_MSG", "TAG_EDITMSG"],
                  lineComment: "#", indentAfter: [], dedentStart: [], isProse: true),
+        // Templating languages.
+        Language(id: "django-html", name: "Django HTML", extensions: ["djhtml", "django", "dtl"], blockComment: ("{#", "#}"),
+                 autoClosePairs: htmlPairs, grammar: "htmldjango", indentAfter: [">"], dedentStart: ["</", "{% end", "{% el", "{% empty"],
+                 templateTags: braceTags),
+        Language(id: "jinja", name: "Jinja", extensions: ["jinja", "jinja2", "j2", "njk", "nunjucks"], blockComment: ("{#", "#}"),
+                 autoClosePairs: htmlPairs, grammar: "jinja", indentAfter: [">"], dedentStart: ["</", "{% end", "{% el", "{%- end", "{%- el"],
+                 templateTags: braceTags),
+        Language(id: "erb", name: "ERB", extensions: ["erb", "rhtml", "html.erb"], blockComment: ("<%#", "%>"),
+                 autoClosePairs: htmlPairs, grammar: "erb", indentAfter: [">"], dedentStart: ["</", "<% end", "<% else", "<% elsif"],
+                 templateTags: [("<% ", " %>")]),
+        Language(id: "ejs", name: "EJS", extensions: ["ejs"], blockComment: ("<%#", "%>"),
+                 autoClosePairs: htmlPairs, grammar: "ejs", indentAfter: [">"], dedentStart: ["</", "<% }"],
+                 templateTags: [("<% ", " %>")]),
+        Language(id: "twig", name: "Twig", extensions: ["twig", "html.twig"], blockComment: ("{#", "#}"),
+                 autoClosePairs: htmlPairs, grammar: "twig", indentAfter: [">"], dedentStart: ["</", "{% end", "{% el"],
+                 templateTags: braceTags),
+        Language(id: "blade", name: "Blade", extensions: ["blade.php"], blockComment: ("{{--", "--}}"),
+                 autoClosePairs: htmlPairs, grammar: "blade", indentAfter: [">"], dedentStart: ["</", "@end", "@else"],
+                 templateTags: [("{{ ", " }}"), ("{!! ", " !!}")]),
+        Language(id: "liquid", name: "Liquid", extensions: ["liquid"], blockComment: ("{% comment %}", "{% endcomment %}"),
+                 autoClosePairs: htmlPairs, grammar: "liquid", indentAfter: [">"], dedentStart: ["</", "{% end", "{% els", "{%- end"],
+                 templateTags: braceTags),
+        Language(id: "handlebars", name: "Handlebars", extensions: ["hbs", "handlebars", "mustache"], blockComment: ("{{!--", "--}}"),
+                 autoClosePairs: htmlPairs, grammar: "glimmer", indentAfter: [">"], dedentStart: ["</", "{{/", "{{else"],
+                 templateTags: [("{{", "}}")]),
+        Language(id: "go-template", name: "Go Template", extensions: ["tmpl", "gotmpl", "gohtml", "html.tmpl"], blockComment: ("{{/*", "*/}}"),
+                 autoClosePairs: htmlPairs, grammar: "gotmpl", indentAfter: [">"], dedentStart: ["</", "{{ end", "{{- end", "{{ else", "{{- else"],
+                 templateTags: [("{{ ", " }}")]),
+        Language(id: "helm", name: "Helm Template", extensions: ["yaml.tmpl", "yml.tmpl", "yaml.gotmpl"], lineComment: "#", blockComment: ("{{/*", "*/}}"),
+                 grammar: "gotmpl_yaml", indentAfter: [":"], dedentStart: ["{{ end", "{{- end", "{{ else", "{{- else"],
+                 templateTags: [("{{ ", " }}")]),
         Language.plainText,
     ]
+
+    static let htmlPairs: [(String, String)] = [("(", ")"), ("[", "]"), ("{", "}"), ("\"", "\""), ("'", "'")]
+    static let braceTags: [(String, String)] = [("{% ", " %}"), ("{{ ", " }}"), ("{# ", " #}")]
 
     public static func language(id: String) -> Language? { all.first { $0.id == id } }
 
@@ -114,6 +152,7 @@ public enum LanguageRegistry {
     public static func detect(fileName: String, firstLine: String? = nil) -> Language {
         let lower = fileName.lowercased()
         if let l = all.first(where: { $0.fileNames.contains(fileName) || $0.fileNames.map { $0.lowercased() }.contains(lower) }) { return l }
+        if let l = byCompoundExtension(lower) { return l }
         let ext = (fileName as NSString).pathExtension.lowercased()
         if !ext.isEmpty, let l = all.first(where: { $0.extensions.contains(ext) }) { return l }
         if let first = firstLine, first.hasPrefix("#!") {
@@ -123,5 +162,93 @@ public enum LanguageRegistry {
             if let l = all.first(where: { lang in lang.shebangs.contains { interp.hasPrefix($0) } }) { return l }
         }
         return .plainText
+    }
+
+    /// Detects a language from a whole path, in this order: `associations` (glob → language id or
+    /// name), the file name and extension, the project around the file (Django, Hugo and Helm
+    /// folders), then the text itself (`head`: the start of the file) for template tags in HTML.
+    public static func detect(path: String, head: String? = nil, associations: [String: String] = [:],
+                              fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Language {
+        if let l = associated(path: path, associations: associations) { return l }
+        let name = (path as NSString).lastPathComponent
+        let firstLine = head.map { String($0.prefix { $0 != "\n" }.prefix(200)) }
+        let base = detect(fileName: name, firstLine: firstLine)
+        guard base.id == "html" || base.id == "yaml" || name.lowercased().hasSuffix(".tpl") else { return base }
+        if let l = byProject(path: path, base: base, fileExists: fileExists) { return l }
+        if base.id == "html", let head, let l = sniffTemplate(head) { return l }
+        return base
+    }
+
+    /// The language for `path` from user associations: a pattern without "/" matches the file
+    /// name; one with "/" matches the end of the path. The longest matching pattern wins.
+    public static func associated(path: String, associations: [String: String]) -> Language? {
+        let name = (path as NSString).lastPathComponent
+        for (pattern, target) in associations.sorted(by: { $0.key.count > $1.key.count }) {
+            let matches = pattern.contains("/")
+                ? (glob(pattern, path) || glob("*/" + pattern, path))
+                : glob(pattern, name)
+            guard matches else { continue }
+            let t = target.lowercased()
+            if let l = all.first(where: { $0.id == t || $0.name.lowercased() == t }) { return l }
+        }
+        return nil
+    }
+
+    static func glob(_ pattern: String, _ s: String) -> Bool {
+        fnmatch(pattern.replacingOccurrences(of: "**", with: "*"), s, FNM_CASEFOLD) == 0
+    }
+
+    /// Extensions with a dot in them (`html.erb`, `blade.php`) win over the last extension.
+    static func byCompoundExtension(_ lowerName: String) -> Language? {
+        var best: (Language, Int)?
+        for l in all {
+            for e in l.extensions where e.contains(".") && lowerName.hasSuffix("." + e) {
+                if e.count > (best?.1 ?? 0) { best = (l, e.count) }
+            }
+        }
+        return best?.0
+    }
+
+    /// Template languages implied by where the file is: a Django project's `templates/`, a Hugo
+    /// site's `layouts/`, a Helm chart's `templates/`.
+    static func byProject(path: String, base: Language, fileExists: (String) -> Bool) -> Language? {
+        let parts = (path as NSString).pathComponents
+        guard parts.count > 2 else { return nil }
+        let dirs = parts.dropLast()
+        func dir(_ upTo: Int) -> String { NSString.path(withComponents: Array(parts[...upTo])) }
+        for i in stride(from: dirs.count - 1, through: 1, by: -1) {
+            let folder = parts[i]
+            if folder == "templates" {
+                let parent = dir(i - 1)
+                if fileExists((parent as NSString).appendingPathComponent("Chart.yaml")) {
+                    return language(id: base.id == "html" ? "go-template" : "helm")
+                }
+                if base.id == "html" {
+                    // manage.py sits at the project root, a few levels above any templates folder.
+                    for j in stride(from: i - 1, through: max(0, i - 4), by: -1)
+                    where fileExists((dir(j) as NSString).appendingPathComponent("manage.py")) {
+                        return language(id: "django-html")
+                    }
+                }
+            }
+            if folder == "layouts", base.id == "html" {
+                let parent = dir(i - 1)
+                for f in ["hugo.toml", "hugo.yaml", "hugo.json", "config.toml"]
+                where fileExists((parent as NSString).appendingPathComponent(f)) {
+                    return language(id: "go-template")
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Template tags in the start of an HTML file.
+    static func sniffTemplate(_ head: String) -> Language? {
+        let h = head.prefix(8192)
+        if h.contains("{{#") || h.contains("{{/") || h.contains("{{>") { return language(id: "handlebars") }
+        if h.contains("{%") { return language(id: "django-html") }
+        if h.contains("<%=") || h.contains("<% ") || h.contains("<%-") { return language(id: "ejs") }
+        if h.contains("{{ end") || h.contains("{{- ") || h.contains("{{ define") || h.contains("{{ template") { return language(id: "go-template") }
+        return nil
     }
 }

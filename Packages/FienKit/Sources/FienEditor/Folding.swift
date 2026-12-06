@@ -13,6 +13,11 @@ extension Editor {
     /// Indentation-based fold region starting at `line` (Sublime-style), including a closing-bracket line.
     public func foldRange(at line: Int) -> Fold? {
         guard line < buffer.lineCount - 1 else { return nil }
+        if let f = indentFoldRange(at: line) { return f }
+        return templateFoldRange(at: line)
+    }
+
+    private func indentFoldRange(at line: Int) -> Fold? {
         let tab = config.tabSize
         guard let base = Editor.indentWidth(buffer.lineBytes(line), tabSize: tab) else { return nil }
         var last = line
@@ -25,7 +30,8 @@ extension Editor {
                 if w <= base {
                     // Include a closing bracket/keyword line at the same indentation.
                     let trimmed = b.drop { $0 == 32 || $0 == 9 }
-                    if w == base, sawBody, let f = trimmed.first, [41, 93, 125].contains(f) || trimmed.starts(with: Array("end".utf8)) || trimmed.starts(with: Array("</".utf8)) {
+                    if w == base, sawBody, let f = trimmed.first, [41, 93, 125].contains(f) || trimmed.starts(with: Array("end".utf8)) || trimmed.starts(with: Array("</".utf8))
+                        || templateClosers.contains(where: { trimmed.starts(with: $0) }) {
                         last = l
                     }
                     break
@@ -39,8 +45,49 @@ extension Editor {
         return Fold(header: line, end: last)
     }
 
+    /// Line starts that close a template block (`{% endif`, `{{/each`, `@endforeach`), from the
+    /// language's dedent hints.
+    var templateClosers: [[UInt8]] {
+        guard !language.templateTags.isEmpty else { return [] }
+        return language.dedentStart.filter { $0.contains("end") || $0.contains("/") || $0.hasSuffix("}") }.map { Array($0.utf8) }
+    }
+
+    /// The name of the `{% name … %}` tag a line starts with, when the language has such tags.
+    private func blockTagName(_ bytes: [UInt8]) -> String? {
+        guard language.templateTags.contains(where: { $0.0.hasPrefix("{%") }) else { return nil }
+        var t = bytes.drop { $0 == 32 || $0 == 9 }
+        guard t.starts(with: [123, 37]) else { return nil }   // {%
+        t = t.dropFirst(2)
+        if t.first == 45 || t.first == 126 { t = t.dropFirst() }  // - or ~
+        t = t.drop { $0 == 32 }
+        let word = t.prefix { ($0 >= 97 && $0 <= 122) || ($0 >= 65 && $0 <= 90) || $0 == 95 }
+        return word.isEmpty ? nil : String(decoding: word, as: UTF8.self)
+    }
+
+    /// A `{% tag %}` … `{% endtag %}` block whose contents aren't indented.
+    private func templateFoldRange(at line: Int) -> Fold? {
+        guard let name = blockTagName(buffer.lineBytes(line)), !name.hasPrefix("end") else { return nil }
+        let end = "end" + name
+        var depth = 0
+        var l = line + 1
+        while l < min(buffer.lineCount, line + 5_000) {
+            if let n = blockTagName(buffer.lineBytes(l)) {
+                if n == name { depth += 1 }
+                if n == end {
+                    if depth == 0 { return l > line + 1 ? Fold(header: line, end: l) : nil }
+                    depth -= 1
+                }
+            }
+            l += 1
+        }
+        return nil
+    }
+
     public func isFoldable(line: Int) -> Bool {
         guard line + 1 < buffer.lineCount else { return false }
+        if let name = blockTagName(buffer.lineBytes(line)), !name.hasPrefix("end") {
+            if indentFoldRange(at: line) != nil || templateFoldRange(at: line) != nil { return true }
+        }
         let tab = config.tabSize
         guard let base = Editor.indentWidth(buffer.lineBytes(line), tabSize: tab) else { return false }
         var l = line + 1

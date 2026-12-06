@@ -1,5 +1,6 @@
 import AppKit
 import FienEditor
+import FienSyntax
 import FienEditorView
 import FienIntelUI
 import FienLSP
@@ -131,6 +132,7 @@ extension WorkspaceWindowController {
     func gotoDefinition() {
         guard let v = activeEditorView, let d = document(of: v) else { return }
         let off = v.editor.selections.primary.head
+        if openTemplateReference(in: d, at: off) { return }
         Task { [weak self] in
             guard let self else { return }
             let locs = await self.workspace.lsp.definition(d, at: off)
@@ -148,6 +150,27 @@ extension WorkspaceWindowController {
             self.workspace.statusMessage = "No definition found for “\(word)”"
             NSSound.beep()
         }
+    }
+
+    /// Goto Definition on a template name (`{% extends "base.html" %}`, `@include('nav')`,
+    /// `render "form"`) opens that template. Returns false when the caret isn't on one.
+    func openTemplateReference(in d: Document, at off: Int) -> Bool {
+        let grammar = d.language.grammar
+        guard TemplateNavigation.isTemplate(grammar: grammar), let grammar else { return false }
+        let buf = d.editor.buffer
+        let line = buf.line(at: off)
+        let text = buf.string(in: buf.lineStart(line)..<(buf.lineStart(line) + buf.lineBytes(line).count))
+        guard let name = TemplateNavigation.reference(grammar: grammar, line: text, column: off - buf.lineStart(line)) else { return false }
+        let files = workspace.fileIndex.map(\.url.path)
+        let hits = TemplateNavigation.resolve(grammar: grammar, name: name, files: files, from: d.url?.path ?? "")
+        guard let first = hits.first else {
+            workspace.statusMessage = "No template named “\(name)” in the project"
+            NSSound.beep()
+            return true
+        }
+        recordJump()
+        _ = openFile(URL(fileURLWithPath: first))
+        return true
     }
 
     func findReferences() {

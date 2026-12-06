@@ -64,6 +64,9 @@ public final class SyntaxHighlighter {
     public var onReparse: (() -> Void)?
 
     private var injectionCache: [Int: (tree: MutableTree, grammar: SyntaxGrammar)] = [:]
+    /// Combined injections (`injection.combined`) for the current tree: every fragment of one
+    /// language parsed together as a single document, e.g. the HTML between template tags.
+    private var combinedCache: (tree: ObjectIdentifier, trees: [(tree: MutableTree, grammar: SyntaxGrammar)])?
 
     public init?(grammarName: String, buffer: TextBuffer) {
         guard let g = GrammarRegistry.grammar(named: grammarName) else { return nil }
@@ -90,6 +93,7 @@ public final class SyntaxHighlighter {
         buffer = newBuffer
         tree = nil
         injectionCache.removeAll()
+        combinedCache = nil
         reparse(full: true)
     }
 
@@ -189,7 +193,12 @@ public final class SyntaxHighlighter {
         cursor.setByteRange(range: UInt32(range.lowerBound)..<UInt32(range.upperBound))
         var result: [HighlightSpan] = []
         var used = Set<Int>()
+        for (sub, g) in combinedInjections(tree: tree) {
+            guard let q = g.highlights else { continue }
+            result += collect(query: q, tree: sub, buffer: buffer, range: range, base: 0, laterWins: g.laterPatternsWin)
+        }
         while let match = cursor.next() {
+            if match.metadata["injection.combined"] != nil { continue }   // handled above
             var langName: String? = match.metadata["injection.language"]
             var content: Node?
             for cap in match.captures {
@@ -237,6 +246,41 @@ public final class SyntaxHighlighter {
         return result
     }
 
+    /// Parses each combined injection language once per tree, over all of its fragments.
+    private func combinedInjections(tree: MutableTree) -> [(tree: MutableTree, grammar: SyntaxGrammar)] {
+        let id = ObjectIdentifier(tree)
+        if let c = combinedCache, c.tree == id { return c.trees }
+        var ranges: [String: [SwiftTreeSitter.TSRange]] = [:]
+        if let inj = grammar.injections {
+            let cursor = inj.execute(in: tree)
+            while let match = cursor.next() {
+                guard match.metadata["injection.combined"] != nil, let lang = match.metadata["injection.language"],
+                      let gname = GrammarRegistry.grammarName(forInjection: lang) else { continue }
+                for cap in match.captures where cap.name == "injection.content" {
+                    let n = cap.node
+                    guard n.byteRange.count > 0 else { continue }
+                    ranges[gname, default: []].append(SwiftTreeSitter.TSRange(points: n.pointRange, bytes: n.byteRange))
+                }
+            }
+        }
+        var out: [(tree: MutableTree, grammar: SyntaxGrammar)] = []
+        for (gname, rs) in ranges.sorted(by: { $0.key < $1.key }) {
+            guard let g = GrammarRegistry.grammar(named: gname) else { continue }
+            let p = Parser()
+            guard (try? p.setLanguage(g.language)) != nil else { continue }
+            // Ranges must be ascending and must not overlap.
+            var sorted: [SwiftTreeSitter.TSRange] = []
+            for r in rs.sorted(by: { $0.bytes.lowerBound < $1.bytes.lowerBound })
+            where sorted.last.map({ r.bytes.lowerBound >= $0.bytes.upperBound }) ?? true { sorted.append(r) }
+            p.includedRanges = sorted
+            if let t = p.parse(tree: nil as MutableTree?, encoding: TSInputEncodingUTF8, readBlock: SyntaxHighlighter.readBlock(buffer)) {
+                out.append((t, g))
+            }
+        }
+        combinedCache = (id, out)
+        return out
+    }
+
     @MainActor
     static func nestedInjections(g: SyntaxGrammar, tree: MutableTree, buffer: TextBuffer, base: Int) -> [HighlightSpan] {
         []  // one level of injection is enough for the supported grammars
@@ -268,6 +312,7 @@ public final class SyntaxHighlighter {
     public func symbols() -> [SyntaxSymbol] {
         guard let tree else { return [] }
         if grammar.name == "markdown" { return SyntaxHighlighter.markdownHeadings(buffer) }
+        if TemplateNavigation.isTemplate(grammar: grammar.name) { return TemplateNavigation.symbols(grammar: grammar.name, text: buffer.string) }
         guard let tags = grammar.tags else { return [] }
         let cursor = tags.execute(in: tree)
         let snapshot = buffer
