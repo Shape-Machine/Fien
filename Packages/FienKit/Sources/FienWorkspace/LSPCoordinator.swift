@@ -53,6 +53,12 @@ public final class LSPCoordinator {
     @ObservationIgnored private var openURIs: [UUID: URL] = [:]
     @ObservationIgnored private var docs: [UUID: WeakDoc] = [:]
     @ObservationIgnored private var diagnosticCounts: [URL: (errors: Int, warnings: Int)] = [:]
+    /// Set by `shutdownAll`; async work that resumes afterwards must not register anything.
+    @ObservationIgnored private var isShutDown = false
+    /// Recent crash times per server id, to stop auto-restarting a server that keeps crashing.
+    @ObservationIgnored private var crashTimes: [String: [ContinuousClock.Instant]] = [:]
+    static let maxCrashRestarts = 3
+    static let crashWindow: Duration = .seconds(60)
     @ObservationIgnored public weak var workspace: Workspace?
 
     final class WeakDoc { weak var doc: Document?; init(_ d: Document) { doc = d } }
@@ -109,8 +115,13 @@ public final class LSPCoordinator {
             // Events fan out to every window sharing this server.
             await c.setHandlers(
                 onDiagnostics: { url, diags in Task { @MainActor in pool.publish(diags, for: url.standardizedFileURL, key: key) } },
-                onApplyEdit: { edit in
-                    await MainActor.run { pool.holders(of: key).first?.apply(edit) ?? box.value?.apply(edit) ?? false }
+                onApplyEdit: { [weak c] edit in
+                    // Positions in the edit are in this server's negotiated encoding, not whatever
+                    // encoding the target documents' own servers use.
+                    let enc = await c?.positionEncoding ?? .utf16
+                    return await MainActor.run {
+                        pool.holders(of: key).first?.apply(edit, encoding: enc) ?? box.value?.apply(edit, encoding: enc) ?? false
+                    }
                 },
                 onLog: { line in Task { @MainActor in for h in pool.holders(of: key) { h.log(line) } } },
                 onExit: { status in Task { @MainActor in pool.clientExited(key, client: cid, status: status) } },
@@ -125,6 +136,11 @@ public final class LSPCoordinator {
                 return nil
             }
         }
+        if isShutDown {
+            // The window shut down while the server was starting: drop our hold on it again.
+            await pool.release(holder: self, key: key) { c, uri in try? await c.didClose(uri: uri) }
+            return nil
+        }
         guard let c else {
             statusByLanguage[lang] = "Failed"
             return nil
@@ -133,6 +149,7 @@ public final class LSPCoordinator {
         clients[sid] = c
         keys[sid] = key
         await refreshCaps(sid, c)
+        guard clients[sid] === c else { return nil }  // stopped or shut down while querying caps
         statusByLanguage[lang] = resolved.definition.name
         syncWorkspaceFolders(sid)
         return (sid, c)
@@ -182,6 +199,7 @@ public final class LSPCoordinator {
 
     /// Releases this window's servers. A server no other window uses stops now (and is awaited).
     public func shutdownAll() async {
+        isShutDown = true
         let held = Array(keys.values)
         clients.removeAll()
         keys.removeAll()
@@ -205,11 +223,18 @@ public final class LSPCoordinator {
     // MARK: Document sync
 
     public func documentOpened(_ doc: Document) {
-        docs[doc.id] = WeakDoc(doc)
+        guard !isShutDown else { return }
+        // Each open gets a fresh token; a close (or a newer open, e.g. after a rename) replaces or
+        // removes it, which tells the pending attach below that it is stale.
+        let token = WeakDoc(doc)
+        docs[doc.id] = token
         guard eligible(doc), let url = doc.url else { return }
         let lang = doc.language.id
         Task { [weak self, weak doc] in
             guard let self, let doc, let (sid, _) = await self.client(forLanguage: lang), let key = self.keys[sid] else { return }
+            // The tab/window may have closed (or the document been renamed/reopened) while the
+            // server was starting: registering now would leave the file open on the server forever.
+            guard !self.isShutDown, self.docs[doc.id] === token, doc.url == url else { return }
             guard self.openURIs[doc.id] == nil else { return }
             self.docServer[doc.id] = sid
             self.openURIs[doc.id] = url
@@ -229,7 +254,11 @@ public final class LSPCoordinator {
         guard let sid = docServer[doc.id], let c = clients[sid], let url = openURIs[doc.id], isOwner(doc, sid, url) else { return }
         let version = doc.lspVersion
         let enc = cachedEncoding[sid] ?? .utf16
-        let fullSync = cachedSync[sid] == .full
+        // A buffer reset (reload, Reopen with Encoding, hot-exit restore) reports one whole-buffer
+        // change without the new bytes (`newText` empty, `newLength` > 0): an incremental change built
+        // from it would tell the server the file is now empty. Send the whole document instead.
+        let textMissing = change.changes.contains { $0.newText.count != $0.newLength }
+        let fullSync = cachedSync[sid] == .full || textMissing
         if fullSync {
             let text = change.newBuffer.string
             enqueue(sid) { try? await c.didChange(uri: url, version: version, fullText: text) }
@@ -394,7 +423,7 @@ public final class LSPCoordinator {
         guard let (c, url, enc) = await ready(doc) else { return false }
         let pos = LSPCoordinator.position(ofOffset: offset, in: doc.editor.buffer, encoding: enc)
         guard let edit = try await c.rename(uri: url, position: pos, newName: newName) else { return false }
-        return apply(edit)
+        return apply(edit, encoding: enc)
     }
 
     public func format(_ doc: Document) async -> Bool {
@@ -423,7 +452,10 @@ public final class LSPCoordinator {
             _ = try? await c.executeCommand(cmd)
         case .action(var a):
             if a.edit == nil, await c.serverCapabilities.supportsCodeActionResolve, let r = try? await c.resolveCodeAction(a) { a = r }
-            if let e = a.edit { _ = apply(e) }
+            if let e = a.edit {
+                let enc = await c.positionEncoding
+                _ = apply(e, encoding: enc)
+            }
             if let cmd = a.command { _ = try? await c.executeCommand(cmd) }
         }
     }
@@ -459,30 +491,33 @@ public final class LSPCoordinator {
     }
 
     /// Applies a workspace edit, opening files as needed. Returns false if a file could not be edited.
+    ///
+    /// Operations run strictly in order (`documentChanges` may interleave creates, renames, deletes
+    /// and text edits that depend on each other). `encoding` is the position encoding negotiated with
+    /// the server that produced the edit; nil falls back to each target document's own server.
     @discardableResult
-    public func apply(_ edit: WorkspaceEdit) -> Bool {
+    public func apply(_ edit: WorkspaceEdit, encoding: PositionEncoding? = nil) -> Bool {
         guard let ws = workspace else { return false }
         var ok = true
-        for op in edit.fileOperations {
+        for op in edit.operations {
             switch op {
             case .create(let c):
-                if let u = DocumentURI.url(from: c.uri), !FileManager.default.fileExists(atPath: u.path) {
+                guard let u = DocumentURI.url(from: c.uri) else { ok = false; continue }
+                if !FileManager.default.fileExists(atPath: u.path) {
                     ok = FileManager.default.createFile(atPath: u.path, contents: Data()) && ok
                 }
             case .rename(let r):
-                if let a = DocumentURI.url(from: r.oldUri), let b = DocumentURI.url(from: r.newUri) {
-                    do { try FileManager.default.moveItem(at: a, to: b); ws.document(for: a)?.rename(to: b) } catch { ok = false }
-                }
+                guard let a = DocumentURI.url(from: r.oldUri), let b = DocumentURI.url(from: r.newUri) else { ok = false; continue }
+                do { try FileManager.default.moveItem(at: a, to: b); ws.document(for: a)?.rename(to: b) } catch { ok = false }
             case .delete(let d):
-                if let u = DocumentURI.url(from: d.uri) { ok = ((try? FileManager.default.trashItem(at: u, resultingItemURL: nil)) != nil) && ok }
-            default: break
+                guard let u = DocumentURI.url(from: d.uri) else { ok = false; continue }
+                ok = ((try? FileManager.default.trashItem(at: u, resultingItemURL: nil)) != nil) && ok
+            case .edit(let e):
+                guard let url = DocumentURI.url(from: e.textDocument.uri) else { ok = false; continue }
+                let doc = ws.document(for: url) ?? (try? ws.open(url, activate: false))
+                guard let doc else { ok = false; continue }
+                applyTextEdits(e.edits, to: doc, encoding: encoding ?? self.encoding(for: doc))
             }
-        }
-        for entry in edit.textEditsByURI {
-            guard let url = DocumentURI.url(from: entry.uri) else { ok = false; continue }
-            let doc = ws.document(for: url) ?? (try? ws.open(url, activate: false))
-            guard let doc else { ok = false; continue }
-            applyTextEdits(entry.edits, to: doc, encoding: encoding(for: doc))
         }
         return ok
     }
@@ -500,12 +535,40 @@ extension LSPCoordinator: ServerPoolHolder {
         switch reason {
         case .exited(let status):
             log("[\(sid)] exited with status \(status)")
-            for (lang, _) in statusByLanguage { statusByLanguage[lang] = statusByLanguage[lang] == nil ? nil : "Stopped" }
+            handleCrash(sid, detached: detached)
         case .idle:
             log("[\(sid)] stopped (no open documents)")
             for (lang, s) in languageServer where s == sid && statusByLanguage[lang] != nil { statusByLanguage[lang] = "Stopped" }
         case .restarted:
             for d in detached { documentOpened(d) }
+        }
+    }
+
+    /// A server exited unexpectedly: only its languages change status, and its documents are
+    /// reattached (which starts a fresh server and re-sends didOpen), unless it keeps crashing.
+    private func handleCrash(_ sid: String, detached: [Document]) {
+        let now = ContinuousClock.now
+        var recent = (crashTimes[sid] ?? []).filter { now - $0 < Self.crashWindow }
+        recent.append(now)
+        crashTimes[sid] = recent
+        let restart = !isShutDown && !detached.isEmpty && recent.count <= Self.maxCrashRestarts
+        let reopenLangs = restart ? Set(detached.map(\.language.id)) : []
+        for (lang, s) in languageServer where s == sid && statusByLanguage[lang] != nil {
+            statusByLanguage[lang] = reopenLangs.contains(lang) ? "Restarting…" : "Stopped"
+        }
+        guard restart else {
+            if !detached.isEmpty { log("[\(sid)] crashed \(recent.count) times in \(Self.crashWindow); not restarting") }
+            return
+        }
+        for lang in reopenLangs where statusByLanguage[lang] == nil { statusByLanguage[lang] = "Restarting…" }
+        log("[\(sid)] restarting (attempt \(recent.count))")
+        let delay = Duration.milliseconds(250 * recent.count)
+        Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !self.isShutDown else { return }
+            for d in detached where self.docs[d.id]?.doc === d && self.docServer[d.id] == nil {
+                self.documentOpened(d)
+            }
         }
     }
 

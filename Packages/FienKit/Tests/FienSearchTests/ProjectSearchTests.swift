@@ -16,6 +16,18 @@ import Testing
         #expect(r[2].byteRanges == [1..<4])
     }
 
+    @Test func matchesOnCRLFTerminatorsFinish() throws {
+        // A match starting on the "\n" of "\r\n" used to loop forever.
+        let r = try lines("a\r\nb\r\nc", SearchOptions(pattern: "\\n", isRegex: true))
+        #expect(r.map(\.lineNumber) == [0, 1])
+        #expect(r[0].byteRanges == [1..<1])
+        #expect(r[0].lineText == "a")
+        let both = try lines("a\r\nb", SearchOptions(pattern: "\\r\\n", isRegex: true))
+        #expect(both.map(\.lineNumber) == [0])
+        let crOnly = try lines("x\r\ny", SearchOptions(pattern: "[\\r]", isRegex: true))
+        #expect(crOnly.map(\.lineNumber) == [0])
+    }
+
     @Test func literalCaseInsensitive() throws {
         let r = try lines("foo bar\nFOO foo\nnone", SearchOptions(pattern: "fOo", caseSensitive: false))
         #expect(r.map(\.lineNumber) == [0, 1])
@@ -255,9 +267,14 @@ import Testing
     }
 
     @Test func lineAnchors() {
+        // Zero-length matches are neither shown by search nor replaced (same as the editor's
+        // find bar), so a bare `^` replaces nothing; anchored non-empty matches are per line.
         let (t, n) = SearchReplace.replace(in: "a\nb\nc", options: SearchOptions(pattern: "^", isRegex: true), with: "> ")
-        #expect(t == "> a\n> b\n> c")
-        #expect(n == 3)
+        #expect(t == "a\nb\nc")
+        #expect(n == 0)
+        let (t2, n2) = SearchReplace.replace(in: "a\nb\nc", options: SearchOptions(pattern: "^(\\w)", isRegex: true), with: "> $1")
+        #expect(t2 == "> a\n> b\n> c")
+        #expect(n2 == 3)
     }
 
     @Test func noMatchAndInvalid() {

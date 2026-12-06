@@ -363,7 +363,7 @@ struct InstalledThemesView: View {
             if !store.installed.isEmpty {
                 Section("From Open VSX and .vsix files") {
                     ForEach(store.installed) { m in
-                        ThemeRow(model: model, names: m.variants.map(\.label), title: m.displayName,
+                        ThemeRow(model: model, names: model.themes.themeNames(inPackage: m.id), title: m.displayName,
                                  subtitle: "\(m.publisher) · v\(m.version)\(m.source == "file" ? " · imported" : "")", current: s) {
                             if store.busy.contains(m.id) {
                                 ProgressView().controlSize(.small)

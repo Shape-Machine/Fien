@@ -143,6 +143,7 @@ extension WorkspaceWindowController {
             guard !word.isEmpty else { NSSound.beep(); return }
             for doc in [d] + self.workspace.allDocuments.filter({ $0.id != d.id }) {
                 if let s = doc.highlighter?.symbols().first(where: { $0.name == word }) {
+                    self.recordJump()
                     self.select(s.range, in: doc)
                     return
                 }
@@ -153,7 +154,8 @@ extension WorkspaceWindowController {
     }
 
     /// Goto Definition on a template name (`{% extends "base.html" %}`, `@include('nav')`,
-    /// `render "form"`) opens that template. Returns false when the caret isn't on one.
+    /// `render "form"`) opens that template. Returns false when the caret isn't on one or the
+    /// name doesn't resolve to a file (so the LSP / symbol fallback runs).
     func openTemplateReference(in d: Document, at off: Int) -> Bool {
         let grammar = d.language.grammar
         guard TemplateNavigation.isTemplate(grammar: grammar), let grammar else { return false }
@@ -161,15 +163,19 @@ extension WorkspaceWindowController {
         let line = buf.line(at: off)
         let text = buf.string(in: buf.lineStart(line)..<(buf.lineStart(line) + buf.lineBytes(line).count))
         guard let name = TemplateNavigation.reference(grammar: grammar, line: text, column: off - buf.lineStart(line)) else { return false }
-        let files = workspace.fileIndex.map(\.url.path)
-        let hits = TemplateNavigation.resolve(grammar: grammar, name: name, files: files, from: d.url?.path ?? "")
-        guard let first = hits.first else {
-            workspace.statusMessage = "No template named “\(name)” in the project"
-            NSSound.beep()
-            return true
-        }
+        let docPath = d.url?.path ?? ""
+        let fm = FileManager.default
+        let relative = TemplateNavigation.documentRelativeCandidates(grammar: grammar, name: name, documentPath: docPath)
+            .filter { fm.fileExists(atPath: $0) }
+        let indexed = TemplateNavigation.resolve(grammar: grammar, name: name,
+                                                 files: workspace.fileIndex.map(\.url.path), from: docPath)
+        // Explicitly relative names ("./x", "../x") mean the document's folder; others are looked
+        // up in the project first, falling back to the document's folder.
+        let explicit = name.hasPrefix("./") || name.hasPrefix("../")
+        // Nothing found: let the language server / symbol fallback have a go.
+        guard let target = (explicit ? relative + indexed : indexed + relative).first else { return false }
         recordJump()
-        _ = openFile(URL(fileURLWithPath: first))
+        _ = openFile(URL(fileURLWithPath: target), recordingJump: false)
         return true
     }
 
@@ -186,11 +192,12 @@ extension WorkspaceWindowController {
 
     func navigate(to loc: Location) {
         guard let url = loc.url else { return }
-        guard let doc = workspace.document(for: url) ?? openFile(url) else { return }
+        // Exactly one jump point, recorded at the origin before anything is opened.
+        recordJump()
+        guard let doc = workspace.document(for: url) ?? openFile(url, recordingJump: false) else { return }
         let enc = workspace.lsp.encoding(for: doc)
         let lo = LSPCoordinator.offset(loc.range.start, in: doc.editor.buffer, encoding: enc)
         let hi = LSPCoordinator.offset(loc.range.end, in: doc.editor.buffer, encoding: enc)
-        recordJump()
         select(lo..<max(lo, hi), in: doc)
     }
 

@@ -51,8 +51,8 @@ extension EditorView {
 
     var visibleRowsKey: VisibleRowsKey {
         VisibleRowsKey(version: editor.version, layoutGeneration: layoutCache.generation, highlightRevision: highlightRevision,
-                       hasHighlighter: highlighter != nil, scrollY: scrollY, size: bounds.size, rowCount: editor.display.rowCount,
-                       wrapWidth: editor.display.wrapWidth, tabSize: editor.config.tabSize, lineHeight: lineHeight)
+                       hasHighlighter: highlighter != nil, scrollY: scrollY, size: bounds.size, rowCount: display.rowCount,
+                       wrapWidth: display.wrapWidth, tabSize: editor.config.tabSize, lineHeight: lineHeight)
     }
 
     /// Visible rows, reused across redraws that don't change the text, layout or viewport
@@ -114,7 +114,7 @@ extension EditorView {
         let rows = visibleRowRange
         guard !rows.isEmpty else { return [] }
         let buf = editor.buffer
-        let display = editor.display
+        let display = self.display
         var result: [VisibleRow] = []
         let firstLine = display.location(ofRow: rows.lowerBound).line
         let lastLine = display.location(ofRow: rows.upperBound - 1).line
@@ -358,7 +358,7 @@ extension EditorView {
 
     /// The `⋯` placeholder drawn after a folded line: its label and rectangle (view coordinates).
     func foldPlaceholder(for r: VisibleRow, textX: CGFloat) -> (fold: Fold, line: CTLine, rect: NSRect)? {
-        guard r.isLastRowOfLine, let f = editor.display.fold(atHeader: r.line) else { return nil }
+        guard r.isLastRowOfLine, let f = display.fold(atHeader: r.line) else { return nil }
         let x = textX + r.layout.xOffset + r.layout.width + metrics.charWidth
         var label = " ⋯ "
         let endBytes = editor.buffer.lineBytes(f.end)
@@ -393,7 +393,12 @@ extension EditorView {
     }
 
     func drawSquiggles(_ ctx: CGContext, rows: [VisibleRow], textX: CGFloat) {
-        for d in decorations.diagnostics.sorted(by: { $0.severity > $1.severity }) {
+        var visibleDiagnostics: [DiagnosticMark] = []
+        if !decorations.diagnostics.isEmpty, let f = rows.first, let l = rows.last {
+            // Empty ranges are drawn one byte wide, hence `lo - 1`.
+            visibleDiagnostics = diagnosticIndex.visible(f.lineStart - 1, l.lineStart + l.bytes.count)
+        }
+        for d in visibleDiagnostics.sorted(by: { $0.severity > $1.severity }) {
             let color: ThemeColor
             switch d.severity {
             case .error: color = theme.diagnosticError
@@ -461,7 +466,7 @@ extension EditorView {
         var diagByLine: [Int: DiagnosticSeverity] = [:]
         if !decorations.diagnostics.isEmpty, let f = rows.first, let l = rows.last {
             let lo = f.lineStart, hi = l.lineStart + l.bytes.count
-            for d in decorations.diagnostics where d.range.lowerBound <= hi && d.range.upperBound >= lo {
+            for d in diagnosticIndex.visible(lo, hi) {
                 let line = editor.buffer.line(at: d.range.lowerBound)
                 if let cur = diagByLine[line], cur <= d.severity { continue }
                 diagByLine[line] = d.severity
@@ -479,7 +484,7 @@ extension EditorView {
                 CTLineDraw(line, ctx)
             }
             // Fold chevrons: always for folded lines, on hover for foldable ones.
-            let folded = editor.display.fold(atHeader: r.line) != nil
+            let folded = display.fold(atHeader: r.line) != nil
             if folded || (gutterHover && cachedIsFoldable(r.line)) {
                 drawChevron(ctx, x: foldX + 3, y: r.top + lineHeight / 2, expanded: !folded, color: folded ? theme.accent : theme.gutterForeground)
             }

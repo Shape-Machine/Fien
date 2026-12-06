@@ -342,6 +342,17 @@ public struct WorkspaceEdit: Sendable, Hashable, Codable {
         return out
     }
 
+    /// Every operation in the order it must be applied: `documentChanges` as given (text edits,
+    /// creates, renames and deletes interleaved, per spec), or `changes` as text edits (sorted by URI)
+    /// when there are no `documentChanges`. Apply these sequentially.
+    public var operations: [DocumentChange] {
+        if let dc = documentChanges { return dc }
+        guard let ch = changes else { return [] }
+        return ch.keys.sorted().map { uri in
+            .edit(TextDocumentEdit(textDocument: .init(uri: uri), edits: ch[uri] ?? []))
+        }
+    }
+
     /// File create/rename/delete operations from `documentChanges`, in order.
     public var fileOperations: [DocumentChange] {
         (documentChanges ?? []).filter { if case .edit = $0 { return false }; return true }

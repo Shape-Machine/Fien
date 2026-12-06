@@ -131,8 +131,25 @@ public enum SnippetParser {
             return s.isEmpty ? nil : String(s)
         }
 
+        /// Result of `parseDollar` per start offset. Parsing at a `$` depends only on its position,
+        /// so caching both successes and failures makes the parse linear: without it, unterminated
+        /// nested placeholders (`${1:${2:${3:...`) are re-parsed after each enclosing failure,
+        /// which is exponential in the nesting depth.
+        var dollarMemo: [Int: (node: Node?, end: Int)] = [:]
+
         /// Parses after `$`. Returns nil if not a valid construct (caller treats `$` literally).
         mutating func parseDollar() -> Node? {
+            let start = i
+            if let cached = dollarMemo[start] {
+                i = cached.end
+                return cached.node
+            }
+            let node = parseDollarUncached()
+            dollarMemo[start] = (node, i)
+            return node
+        }
+
+        mutating func parseDollarUncached() -> Node? {
             i += 1 // '$'
             guard let c = peek() else { return nil }
             if c != "{" {

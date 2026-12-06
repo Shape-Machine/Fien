@@ -182,7 +182,16 @@ public actor LanguageServerClient {
         }
         await connection.setExitHandler { [weak self] status in Task { await self?.handleExit(status) } }
         try await connection.start()
+        do {
+            try await initialize(timeout: timeout)
+        } catch {
+            // A server that failed to initialize is dropped by the caller: don't leave it running.
+            await connection.terminate()
+            throw error
+        }
+    }
 
+    private func initialize(timeout: Duration) async throws {
         let rootURI = DocumentURI.string(from: rootURL)
         let params: JSONValue = [
             "processId": .number(Double(ProcessInfo.processInfo.processIdentifier)),

@@ -243,7 +243,9 @@ public struct TextBuffer: Sendable {
             k -= lb
             lines += n.left?.newlines ?? 0
             if k < n.piece.length {
-                return lines + countNewlines(n.piece.pointer, k)
+                // Count from whichever end of the piece is nearer.
+                if k <= n.piece.length / 2 { return lines + countNewlines(n.piece.pointer, k) }
+                return lines + n.piece.newlines - countNewlines(n.piece.pointer.advanced(by: k), n.piece.length - k)
             }
             k -= n.piece.length
             lines += n.piece.newlines
@@ -328,4 +330,30 @@ public struct TextPosition: Hashable, Sendable, Comparable, CustomStringConverti
         a.line != b.line ? a.line < b.line : a.column < b.column
     }
     public var description: String { "\(line):\(column)" }
+}
+
+// MARK: - Test hooks
+
+extension TextBuffer {
+    /// Calls `body` with the storage of every piece (test hook).
+    func forEachStorageForTesting(_ body: (ByteStorage) -> Void) {
+        var stack: [Node] = root.map { [$0] } ?? []
+        while let n = stack.popLast() {
+            body(n.piece.storage)
+            if let l = n.left { stack.append(l) }
+            if let r = n.right { stack.append(r) }
+        }
+    }
+
+    /// Height of the piece tree (test hook).
+    var treeDepthForTesting: Int {
+        var best = 0
+        var stack: [(Node, Int)] = root.map { [($0, 1)] } ?? []
+        while let (n, d) = stack.popLast() {
+            best = max(best, d)
+            if let l = n.left { stack.append((l, d + 1)) }
+            if let r = n.right { stack.append((r, d + 1)) }
+        }
+        return best
+    }
 }

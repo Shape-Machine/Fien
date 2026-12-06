@@ -10,6 +10,8 @@ public enum GitError: Error, Sendable, Equatable {
     case launchFailed(String)
     /// git ran longer than `GitRunner.timeout` and was stopped.
     case timedOut
+    /// git exited before reading all of its standard input (the write failed with EPIPE).
+    case inputNotConsumed
 }
 
 /// Output of a finished git invocation.
@@ -68,6 +70,8 @@ enum GitRunner {
         private weak var process: Process?
         /// Set when the run is stopped (timeout or cancellation): the run throws it.
         private var stopError: Error?
+        /// Set when writing standard input failed (git closed it early).
+        private var inputError: Error?
 
         init(_ cont: CheckedContinuation<GitOutput, Error>) { self.cont = cont }
 
@@ -92,6 +96,11 @@ enum GitRunner {
 
         func retain(_ objects: [AnyObject]) { lock.lock(); keepAlive = objects; lock.unlock() }
 
+        func inputFailed(_ e: Error) { lock.lock(); inputError = e; lock.unlock() }
+
+        /// The run also waits for standard input to be written (or to fail).
+        func expectInput() { lock.lock(); pending += 1; lock.unlock() }
+
         func append(_ d: Data, toErr: Bool) {
             lock.lock(); if toErr { err.append(d) } else { out.append(d) }; lock.unlock()
         }
@@ -109,8 +118,13 @@ enum GitRunner {
             keepAlive = []
             let result = GitOutput(status: status, stdout: out, stderr: err)
             let stopped = stopError
+            let inputFailed = inputError != nil
             lock.unlock()
-            if let stopped { c.resume(throwing: stopped) } else { c.resume(returning: result) }
+            if let stopped { c.resume(throwing: stopped) }
+            // A failing git explains itself on stderr; a "successful" one that ignored its input
+            // did not do what was asked.
+            else if inputFailed && result.status == 0 { c.resume(throwing: GitError.inputNotConsumed) }
+            else { c.resume(returning: result) }
         }
 
         func fail(_ e: Error) {
@@ -122,12 +136,29 @@ enum GitRunner {
     /// Runs git with `arguments` in `directory`. Never throws for a non-zero exit status;
     /// inspect `GitOutput.status`. At most `limiter.limit` git processes run at once; no thread
     /// is blocked while waiting (pipes are drained by readability handlers).
+    /// `timeout` nil: no time limit (commands that run hooks); the run still stops when the
+    /// calling task is cancelled.
     static func run(_ arguments: [String], in directory: URL, input: Data? = nil,
-                    timeout: TimeInterval = GitRunner.timeout) async throws -> GitOutput {
+                    timeout: TimeInterval? = GitRunner.timeout) async throws -> GitOutput {
         guard let git = gitURL else { throw GitError.gitNotFound }
+        let args = literalPathspecs(arguments)
+        let path = await LoginShellPath.shared.path()
         return try await limiter.withPermit {
-            try await launch(git, arguments, in: directory, input: input, timeout: timeout)
+            try await launch(git, args, in: directory, input: input, timeout: timeout, path: path)
         }
+    }
+
+    /// Marks every pathspec (each argument after `--`) as literal: `app/[id]/page.tsx` must not
+    /// also match `app/i/page.tsx`. Per-path `:(literal)` magic is used instead of
+    /// `GIT_LITERAL_PATHSPECS` / `--literal-pathspecs`, because git exports those to the
+    /// environment of hooks (husky, lint-staged), whose own glob pathspecs would then break.
+    static func literalPathspecs(_ arguments: [String]) -> [String] {
+        guard let dash = arguments.firstIndex(of: "--") else { return arguments }
+        var out = arguments
+        for i in out.index(after: dash)..<out.endIndex where !out[i].hasPrefix(":(literal)") {
+            out[i] = ":(literal)" + out[i]
+        }
+        return out
     }
 
     /// How long one git invocation may run before it is stopped (a hung git would otherwise hold
@@ -137,7 +168,7 @@ enum GitRunner {
     /// Runs `executable` and collects its output. Cancelling the calling task, or running past
     /// `timeout`, terminates the process and throws (`CancellationError` / `GitError.timedOut`).
     static func launch(_ executable: URL, _ arguments: [String], in directory: URL, input: Data? = nil,
-                       timeout: TimeInterval = GitRunner.timeout) async throws -> GitOutput {
+                       timeout: TimeInterval? = GitRunner.timeout, path: String? = nil) async throws -> GitOutput {
         let holder = CollectorHolder()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<GitOutput, Error>) in
@@ -154,6 +185,11 @@ enum GitRunner {
                 env["LC_ALL"] = "C"
                 env["GIT_TERMINAL_PROMPT"] = "0"
                 env["GIT_PAGER"] = "cat"
+                // Hooks (husky, lint-staged) and filters (git-lfs) need the user's PATH, not launchd's.
+                if let path { env["PATH"] = path }
+                // Pathspecs are made literal per argument (`literalPathspecs`); never via the
+                // environment, which hooks would inherit.
+                env.removeValue(forKey: "GIT_LITERAL_PATHSPECS")
                 // Never open an editor (merge messages from pull, etc.): accept git's default text.
                 env["GIT_EDITOR"] = "true"
                 env["GIT_SEQUENCE_EDITOR"] = "true"
@@ -166,8 +202,14 @@ enum GitRunner {
                 process.standardOutput = outPipe
                 process.standardError = errPipe
                 let inPipe = input.map { _ in Pipe() }
+                if let inPipe {
+                    // A git that exits without reading its input must not SIGPIPE-kill the app:
+                    // the write fails with EPIPE instead.
+                    _ = fcntl(inPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+                }
                 process.standardInput = inPipe ?? FileHandle.nullDevice
                 c.retain([process, outPipe, errPipe])
+                if inPipe != nil { c.expectInput() }
                 outPipe.fileHandleForReading.readabilityHandler = { h in
                     let d = h.availableData
                     if d.isEmpty { h.readabilityHandler = nil; c.finishOne() } else { c.append(d, toErr: false) }
@@ -194,12 +236,15 @@ enum GitRunner {
                     // Feed stdin off this thread; a large input would otherwise block on a full pipe.
                     DispatchQueue.global(qos: .utility).async {
                         let h = inPipe.fileHandleForWriting
-                        try? h.write(contentsOf: input)
+                        do { try h.write(contentsOf: input) } catch { c.inputFailed(error) }
                         try? h.close()
+                        c.finishOne()
                     }
                 }
-                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { [weak c] in
-                    c?.stop(with: GitError.timedOut)
+                if let timeout {
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { [weak c] in
+                        c?.stop(with: GitError.timedOut)
+                    }
                 }
             }
         } onCancel: {
@@ -217,7 +262,7 @@ enum GitRunner {
 
     /// Runs git and throws `GitError.commandFailed` on a non-zero exit status.
     static func runChecked(_ arguments: [String], in directory: URL, input: Data? = nil,
-                           timeout: TimeInterval = GitRunner.timeout) async throws -> GitOutput {
+                           timeout: TimeInterval? = GitRunner.timeout) async throws -> GitOutput {
         let out = try await run(arguments, in: directory, input: input, timeout: timeout)
         guard out.status == 0 else {
             throw GitError.commandFailed(status: out.status, stderr: out.stderrString)

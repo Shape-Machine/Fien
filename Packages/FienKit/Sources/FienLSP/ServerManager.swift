@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import os
 
 /// Where a server executable was found.
 public enum ServerSource: String, Sendable, Hashable, Codable {
@@ -53,6 +55,10 @@ public enum ServerManagerError: Error, Sendable, Equatable, LocalizedError {
     case assetNotFound(pattern: String, available: [String])
     case network(String)
     case binaryMissingAfterInstall(String)
+    /// The downloaded file's SHA-256 did not match the digest published for the release asset.
+    case checksumMismatch(asset: String, expected: String, actual: String)
+    /// The release asset is not served over https from GitHub.
+    case untrustedDownload(String)
 
     public var errorDescription: String? {
         switch self {
@@ -66,6 +72,9 @@ public enum ServerManagerError: Error, Sendable, Equatable, LocalizedError {
             "No release asset matches “\(pattern)”. Available: \(available.joined(separator: ", "))"
         case .network(let m): "Download failed: \(m)"
         case .binaryMissingAfterInstall(let p): "Installation finished but \(p) was not found."
+        case .checksumMismatch(let asset, let expected, let actual):
+            "Checksum mismatch for \(asset): expected SHA-256 \(expected), got \(actual). The download was discarded."
+        case .untrustedDownload(let url): "Refusing to download from an untrusted location: \(url)"
         }
     }
 }
@@ -85,6 +94,9 @@ public actor ServerManager {
     private let useLoginShellPath: Bool
     private let useXcrun: Bool
     private var cachedSearchPath: [String]?
+    private var searchPathTask: Task<[String], Never>?
+    /// Login-shell PATH lookup; replaceable in tests (counts spawns, avoids a real shell).
+    let loginShellPathProvider: @Sendable () async -> [String]?
     private var xcrunCache: [String: URL?] = [:]
     private var installing: [String: String] = [:]
     private var failures: [String: String] = [:]
@@ -107,7 +119,9 @@ public actor ServerManager {
     ///   - useXcrun: allow `xcrun --find` for `.system` servers.
     public init(installRoot: URL = ServerManager.defaultInstallRoot, customPaths: [String: String] = [:],
                 registry: [ServerDefinition] = ServerRegistry.builtIn, searchPath: [String]? = nil,
-                useLoginShellPath: Bool = true, useXcrun: Bool = true, urlSession: URLSession = .shared) {
+                useLoginShellPath: Bool = true, useXcrun: Bool = true, urlSession: URLSession = .shared,
+                loginShellPath: (@Sendable () async -> [String]?)? = nil) {
+        self.loginShellPathProvider = loginShellPath ?? { await ServerManager.loginShellPath() }
         self.installRoot = installRoot
         self.customPaths = customPaths
         self.registry = registry
@@ -162,25 +176,46 @@ public actor ServerManager {
     // MARK: PATH
 
     /// The augmented search path: base PATH, login-shell PATH, and common tool locations.
+    ///
+    /// Only absolute directories are kept: servers run with the project folder as their working
+    /// directory, so a relative entry (`.`, `./node_modules/.bin`, `bin`, or an empty entry, which
+    /// means `.`) would let a cloned repository supply its own binaries for us to execute.
+    /// Concurrent callers share one in-flight lookup, so only one login shell is spawned.
     public func searchPath() async -> [String] {
         if let cachedSearchPath { return cachedSearchPath }
-        var dirs: [String]
-        if let baseSearchPath {
-            dirs = baseSearchPath
-        } else {
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
-            dirs = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
-            if useLoginShellPath, let shellPath = await Self.loginShellPath() {
-                dirs = shellPath + dirs
+        if let searchPathTask { return await searchPathTask.value }
+        let base = baseSearchPath
+        let useShell = useLoginShellPath
+        let shellLookup = loginShellPathProvider
+        let task = Task<[String], Never> {
+            var dirs: [String]
+            if let base {
+                dirs = base
+            } else {
+                let home = FileManager.default.homeDirectoryForCurrentUser.path
+                dirs = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":",
+                                                                                   omittingEmptySubsequences: false)
+                    .map(String.init)
+                if useShell, let shellPath = await shellLookup() {
+                    dirs = shellPath + dirs
+                }
+                dirs += ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/go/bin",
+                         "\(home)/.cargo/bin", "\(home)/.bun/bin", "\(home)/.volta/bin", "/usr/bin", "/bin",
+                         "/usr/sbin", "/sbin"]
             }
-            dirs += ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/go/bin",
-                     "\(home)/.cargo/bin", "\(home)/.bun/bin", "\(home)/.volta/bin", "/usr/bin", "/bin",
-                     "/usr/sbin", "/sbin"]
+            return Self.sanitizedSearchPath(dirs)
         }
-        var seen = Set<String>()
-        dirs = dirs.filter { !$0.isEmpty && seen.insert($0).inserted }
+        searchPathTask = task
+        let dirs = await task.value
         cachedSearchPath = dirs
+        searchPathTask = nil
         return dirs
+    }
+
+    /// Drops empty and non-absolute entries (see `searchPath()`) and duplicates, preserving order.
+    static func sanitizedSearchPath(_ dirs: [String]) -> [String] {
+        var seen = Set<String>()
+        return dirs.filter { $0.hasPrefix("/") && seen.insert($0).inserted }
     }
 
     /// Environment for launched servers and installers.
@@ -200,7 +235,8 @@ public actor ServerManager {
             timeout: .seconds(4)), !out.timedOut else { return nil }
         let parts = out.stdout.components(separatedBy: marker)
         guard parts.count >= 3 else { return nil }
-        return parts[1].split(separator: ":").map(String.init)
+        // Keep empty entries here so `sanitizedSearchPath` sees (and drops) them explicitly.
+        return parts[1].split(separator: ":", omittingEmptySubsequences: false).map(String.init)
     }
 
     /// Finds an executable by name on the augmented PATH.
@@ -253,8 +289,11 @@ public actor ServerManager {
             }
         }
         if let rel = def.installedExecutableRelativePath {
-            let url = installDirectory(for: def).appending(path: rel)
-            if Self.isExecutable(url) { return (url, .fien) }
+            let dir = installDirectory(for: def)
+            let url = dir.appending(path: rel)
+            if Self.isExecutable(url), !(def.installGroup != nil && uninstalledMembers(in: dir).contains(def.id)) {
+                return (url, .fien)
+            }
         }
         for name in def.executableNames {
             if let url = await which(name) { return (url, .path) }
@@ -399,11 +438,45 @@ public actor ServerManager {
         notifyChange()
     }
 
+    /// Marker in a shared install directory listing members the user uninstalled.
+    static let uninstalledMarker = ".fien-uninstalled"
+
+    /// Definitions sharing `def`'s install directory (e.g. the vscode-langservers-extracted trio).
+    private func installGroupMembers(of def: ServerDefinition) -> [ServerDefinition] {
+        registry.filter { $0.installDirectoryName == def.installDirectoryName }
+    }
+
+    private func uninstalledMembers(in dir: URL) -> Set<String> {
+        guard let text = try? String(contentsOf: dir.appending(path: Self.uninstalledMarker), encoding: .utf8)
+        else { return [] }
+        return Set(text.split(whereSeparator: \.isNewline).map(String.init))
+    }
+
+    private func writeUninstalledMembers(_ ids: Set<String>, in dir: URL) throws {
+        let url = dir.appending(path: Self.uninstalledMarker)
+        if ids.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+        } else {
+            try Data(ids.sorted().joined(separator: "\n").utf8).write(to: url)
+        }
+    }
+
+    /// Uninstalls a Fien-installed server. For a shared install (several servers from one package),
+    /// the files are only removed once every member has been uninstalled; until then the member is
+    /// just marked uninstalled so the others keep working.
     public func uninstall(id: String) async throws {
         guard let def = definition(id: id) else { throw ServerManagerError.unknownServer(id) }
         let dir = installDirectory(for: def)
-        if FileManager.default.fileExists(atPath: dir.path) {
-            try FileManager.default.removeItem(at: dir)
+        let fm = FileManager.default
+        if fm.fileExists(atPath: dir.path) {
+            let members = Set(installGroupMembers(of: def).map(\.id))
+            var removed = uninstalledMembers(in: dir)
+            removed.insert(id)
+            if members.count <= 1 || members.isSubset(of: removed) {
+                try fm.removeItem(at: dir)
+            } else {
+                try writeUninstalledMembers(removed.intersection(members), in: dir)
+            }
         }
         invalidateResolutions()
         failures[id] = nil
@@ -449,9 +522,21 @@ public actor ServerManager {
         guard fm.fileExists(atPath: bin.path) else { throw ServerManagerError.binaryMissingAfterInstall(rel) }
         let resolvedBin = bin.resolvingSymlinksInPath()
         try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: resolvedBin.path)
+        // Downloads made by this (quarantine-aware) app are tagged com.apple.quarantine, and
+        // Gatekeeper refuses to exec a quarantined, un-notarized CLI binary spawned without a UI.
+        // We only get here after the install succeeded: for GitHub releases that means the asset
+        // came over https from GitHub and its SHA-256 matched the published digest when one exists
+        // (`installGitHubRelease` throws and deletes the file on mismatch). npm/go output is written
+        // by those tools and is not quarantined in practice; the call is a no-op then.
         _ = removexattr(resolvedBin.path, "com.apple.quarantine", 0)
 
         let final = installDirectory(for: def)
+        if def.installGroup != nil {
+            // Reinstalling one member of a shared install keeps the others' uninstalled state.
+            var removed = uninstalledMembers(in: final)
+            removed.remove(def.id)
+            try writeUninstalledMembers(removed, in: staging)
+        }
         if fm.fileExists(atPath: final.path) { try fm.removeItem(at: final) }
         try fm.moveItem(at: staging, to: final)
         report("Installed \(def.name).")
@@ -467,13 +552,123 @@ public actor ServerManager {
         }
     }
 
-    private struct Release: Decodable {
+    struct Release: Decodable {
         struct Asset: Decodable {
             var name: String
             var browser_download_url: URL
+            /// "sha256:<hex>" on releases published since mid-2025; absent on older ones.
+            var digest: String?
         }
         var tag_name: String?
         var assets: [Asset]
+    }
+
+    static let logger = Logger(subsystem: "app.fien.FienKit", category: "ServerManager")
+
+    /// Hosts GitHub serves release assets from (the API URL, then its CDN redirect targets).
+    static let trustedDownloadHosts: Set<String> = [
+        "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com",
+    ]
+
+    static func isTrustedDownloadURL(_ url: URL?) -> Bool {
+        guard let url, url.scheme?.lowercased() == "https", let host = url.host()?.lowercased() else { return false }
+        return trustedDownloadHosts.contains(host)
+    }
+
+    /// Lowercase hex SHA-256 of a file, streamed.
+    static func sha256Hex(of file: URL) throws -> String {
+        let h = try FileHandle(forReadingFrom: file)
+        defer { try? h.close() }
+        var hasher = SHA256()
+        while let chunk = try h.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func isSHA256Hex(_ s: some StringProtocol) -> Bool {
+        s.count == 64 && s.allSatisfy(\.isHexDigit)
+    }
+
+    /// Parses the GitHub asset `digest` field ("sha256:<hex>").
+    static func sha256(fromDigest digest: String?) -> String? {
+        guard let digest else { return nil }
+        let parts = digest.split(separator: ":", maxSplits: 1)
+        guard parts.count == 2, parts[0].lowercased() == "sha256", isSHA256Hex(parts[1]) else { return nil }
+        return parts[1].lowercased()
+    }
+
+    /// Release assets that may carry checksums for `assetName`, most specific first.
+    static func checksumAssetCandidates(for assetName: String, in names: [String]) -> [String] {
+        let perAsset = ["\(assetName).sha256", "\(assetName).sha256sum", "\(assetName).sha256.txt"]
+        let combined: (String) -> Bool = { n in
+            let l = n.lowercased()
+            return l == "sha256sums" || (l.hasSuffix(".txt") && (l.contains("checksums") || l.contains("sha256")))
+        }
+        return names.filter { perAsset.contains($0) } + names.filter { !perAsset.contains($0) && combined($0) }
+    }
+
+    /// Finds the SHA-256 for `assetName` in a checksum file: `sha256sum` style lines
+    /// ("<hex>  name" / "<hex> *name"), BSD style ("SHA256 (name) = <hex>"), or — only when
+    /// `perAsset` — a file holding just the hash.
+    static func sha256(forAsset assetName: String, inChecksumFile text: String, perAsset: Bool) -> String? {
+        let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        for line in lines {
+            if line.hasPrefix("SHA256 ("), let close = line.range(of: ") = ") {
+                let name = line[line.index(line.startIndex, offsetBy: 8)..<close.lowerBound]
+                let hash = line[close.upperBound...]
+                if name == assetName, isSHA256Hex(hash) { return hash.lowercased() }
+                continue
+            }
+            let fields = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard let first = fields.first, isSHA256Hex(first) else { continue }
+            if fields.count == 2 {
+                var name = fields[1].trimmingCharacters(in: .whitespaces)
+                if name.hasPrefix("*") { name.removeFirst() }
+                if name.hasPrefix("./") { name.removeFirst(2) }
+                if name == assetName || (perAsset && lines.count == 1) { return first.lowercased() }
+            } else if perAsset && lines.count == 1 {
+                return first.lowercased()
+            }
+        }
+        return nil
+    }
+
+    /// The expected SHA-256 for `asset`: its API `digest`, else a published checksums asset.
+    /// Returns nil (unverifiable) when the release publishes neither.
+    private func expectedSHA256(for asset: Release.Asset, in release: Release,
+                                report: @escaping @Sendable (String) -> Void) async throws -> (hex: String, source: String)? {
+        if let hex = Self.sha256(fromDigest: asset.digest) { return (hex, "GitHub asset digest") }
+        let names = release.assets.map(\.name)
+        for name in Self.checksumAssetCandidates(for: asset.name, in: names) {
+            guard let sumAsset = release.assets.first(where: { $0.name == name }) else { continue }
+            guard Self.isTrustedDownloadURL(sumAsset.browser_download_url) else {
+                throw ServerManagerError.untrustedDownload(sumAsset.browser_download_url.absoluteString)
+            }
+            report("Fetching \(name)…")
+            var req = URLRequest(url: sumAsset.browser_download_url)
+            req.setValue("Fien", forHTTPHeaderField: "User-Agent")
+            let data: Data
+            do {
+                let (d, resp) = try await urlSession.data(for: req)
+                if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+                    throw ServerManagerError.network("HTTP \(http.statusCode) downloading \(name)")
+                }
+                guard Self.isTrustedDownloadURL(resp.url ?? req.url) else {
+                    throw ServerManagerError.untrustedDownload((resp.url ?? req.url)?.absoluteString ?? name)
+                }
+                data = d
+            } catch let e as ServerManagerError {
+                throw e
+            } catch {
+                throw ServerManagerError.network(error.localizedDescription)
+            }
+            let perAsset = name.hasPrefix(asset.name)
+            if let hex = Self.sha256(forAsset: asset.name, inChecksumFile: String(decoding: data, as: UTF8.self),
+                                     perAsset: perAsset) {
+                return (hex, name)
+            }
+        }
+        return nil
     }
 
     private func installGitHubRelease(_ def: ServerDefinition, repo: String, pattern: String,
@@ -499,6 +694,10 @@ public actor ServerManager {
         guard let asset = release.assets.first(where: { ServerRegistry.assetMatches($0.name, pattern: expanded) }) else {
             throw ServerManagerError.assetNotFound(pattern: expanded, available: release.assets.map(\.name))
         }
+        guard Self.isTrustedDownloadURL(asset.browser_download_url) else {
+            throw ServerManagerError.untrustedDownload(asset.browser_download_url.absoluteString)
+        }
+        let expected = try await expectedSHA256(for: asset, in: release, report: report)
         report("Downloading \(asset.name) \(release.tag_name ?? "")…")
         let tmp: URL
         do {
@@ -506,7 +705,13 @@ public actor ServerManager {
             dl.setValue("Fien", forHTTPHeaderField: "User-Agent")
             let (file, resp) = try await urlSession.download(for: dl)
             if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+                try? FileManager.default.removeItem(at: file)
                 throw ServerManagerError.network("HTTP \(http.statusCode) downloading \(asset.name)")
+            }
+            // Redirects are followed by URLSession; make sure we ended up on GitHub's CDN.
+            guard Self.isTrustedDownloadURL(resp.url ?? dl.url) else {
+                try? FileManager.default.removeItem(at: file)
+                throw ServerManagerError.untrustedDownload((resp.url ?? dl.url)?.absoluteString ?? asset.name)
             }
             tmp = file
         } catch let e as ServerManagerError {
@@ -515,6 +720,23 @@ public actor ServerManager {
             throw ServerManagerError.network(error.localizedDescription)
         }
         let fm = FileManager.default
+        if let expected {
+            let actual: String
+            do { actual = try Self.sha256Hex(of: tmp) } catch {
+                try? fm.removeItem(at: tmp)
+                throw error
+            }
+            guard actual == expected.hex else {
+                try? fm.removeItem(at: tmp)
+                Self.logger.error("SHA-256 mismatch for \(asset.name, privacy: .public) (\(expected.source, privacy: .public))")
+                throw ServerManagerError.checksumMismatch(asset: asset.name, expected: expected.hex, actual: actual)
+            }
+            report("Verified SHA-256 of \(asset.name) (\(expected.source)).")
+        } else {
+            let msg = "Warning: \(repo) publishes no checksum for \(asset.name); installed unverified (https from GitHub only)."
+            Self.logger.warning("\(msg, privacy: .public)")
+            report(msg)
+        }
         let downloaded = dir.appending(path: asset.name)
         try fm.moveItem(at: tmp, to: downloaded)
         let binRel = def.installedExecutableRelativePath ?? asset.name

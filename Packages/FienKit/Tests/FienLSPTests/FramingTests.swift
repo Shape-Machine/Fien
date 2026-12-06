@@ -12,6 +12,14 @@ import Testing
         #expect(f.bufferedByteCount == 0)
     }
 
+    @Test func lotsOfNoiseBeforeAMessageDoesntOverflowTheStack() {
+        var f = MessageFramer()
+        var d = Data(String(repeating: "log line\n\n", count: 50_000).utf8)
+        d.append(frame(#"{"ok":true}"#))
+        let out = f.append(d).map { String(decoding: $0, as: UTF8.self) }
+        #expect(out == [#"{"ok":true}"#])
+    }
+
     @Test func mergedMessages() {
         var f = MessageFramer()
         var d = frame(#"{"a":1}"#)
@@ -77,5 +85,46 @@ import Testing
         let out = f.append(Data("Content-Length: 0\r\n\r\nContent-Length: 2\r\n\r\n{}".utf8))
         #expect(out.count == 2)
         #expect(out[0].isEmpty)
+    }
+}
+
+@Suite struct FramingResyncTests {
+    func frame(_ s: String) -> Data { MessageFramer.frame(Data(s.utf8)) }
+    func strings(_ d: [Data]) -> [String] { d.map { String(decoding: $0, as: UTF8.self) } }
+
+    @Test func noiseWithoutNewlineBeforeHeader() {
+        var f = MessageFramer()
+        var d = Data("log text".utf8)
+        d.append(frame(#"{"a":1}"#))
+        d.append(frame(#"{"b":2}"#))
+        #expect(strings(f.append(d)) == [#"{"a":1}"#, #"{"b":2}"#])
+    }
+
+    @Test func noiseWithoutNewlineByteByByte() {
+        var all = Data("[info] starting".utf8)
+        all.append(frame(#"{"a":1}"#))
+        all.append(Data("more noise".utf8))
+        all.append(frame(#"{"b":2}"#))
+        var f = MessageFramer()
+        var out: [String] = []
+        for byte in all { out += strings(f.append(Data([byte]))) }
+        #expect(out == [#"{"a":1}"#, #"{"b":2}"#])
+    }
+
+    @Test func malformedBlockFollowedByTwoValidMessages() {
+        var f = MessageFramer()
+        // A block with a misspelled header and a "body" that must not be taken as the next header.
+        var d = Data("Content-Lngth: 5\r\n\r\nhello".utf8)
+        d.append(frame(#"{"a":1}"#))
+        d.append(frame(#"{"b":2}"#))
+        #expect(strings(f.append(d)) == [#"{"a":1}"#, #"{"b":2}"#])
+    }
+
+    @Test func invalidLengthValueResyncs() {
+        var f = MessageFramer()
+        var d = Data("Content-Length: abc\r\n\r\n".utf8)
+        d.append(frame(#"{"a":1}"#))
+        d.append(frame(#"{"b":2}"#))
+        #expect(strings(f.append(d)) == [#"{"a":1}"#, #"{"b":2}"#])
     }
 }

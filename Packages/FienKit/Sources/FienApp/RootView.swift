@@ -363,7 +363,11 @@ struct DocumentEditor: View {
                 Divider()
                 MarkdownPreview(doc: doc, revision: doc.revision, isDark: colors.isDark,
                                 fontSize: controller.workspace.settings.markdownPreviewFontSize,
-                                topLine: doc.topLine)
+                                topLine: doc.topLine,
+                                allowRemoteImages: controller.workspace.settings.markdownPreviewRemoteImages)
+                    // One web view per document (and per base folder / image policy): reusing it
+                    // across tabs would keep showing the previous document with the wrong baseURL.
+                    .id("\(doc.id.uuidString)|\(doc.url?.path ?? "")|\(controller.workspace.settings.markdownPreviewRemoteImages)")
                     .frame(minWidth: 240)
             }
         }

@@ -91,10 +91,11 @@ enum PreviewAssets {
     static let js = #"""
     (function () {
       "use strict";
-      var content = document.getElementById("fien-content");
+      // The script runs in <head>, before #fien-content exists: look it up on use.
+      function contentEl() { return document.getElementById("fien-content"); }
       var suppressUntil = 0;
 
-      function blocks() { return content.querySelectorAll("[data-line]"); }
+      function blocks() { var c = contentEl(); return c ? c.querySelectorAll("[data-line]") : []; }
       function lineOf(el) { return parseInt(el.getAttribute("data-line"), 10) || 0; }
       function topOf(el) { return el.getBoundingClientRect().top + window.scrollY; }
 
@@ -170,6 +171,8 @@ enum PreviewAssets {
 
       // Replaces the rendered body while keeping the scroll position (no flash on live edits).
       window.fienSetBody = function (html) {
+        var content = contentEl();
+        if (!content) { return; }
         var x = window.scrollX, y = window.scrollY;
         content.innerHTML = html;
         suppressUntil = performance.now() + 150;

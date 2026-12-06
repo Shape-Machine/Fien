@@ -86,20 +86,32 @@ public final class SessionStore {
         }
     }
 
+    /// Writes one backup file (replaceable in tests to simulate a full disk).
+    var writeBackup: (Data, URL) throws -> Void = { data, url in try data.write(to: url, options: .atomic) }
+
     /// Writes the session and backups for dirty documents; removes stale backups.
     public func save(_ state: SessionState, documents: [Document], hotExit: Bool = true) {
         pending?.cancel()
         let fm = FileManager.default
         var keep = Set<String>()
+        var failed = Set<UUID>()
         if hotExit {
             for d in documents where d.isDirty && !d.isMapped {
-                keep.insert(d.id.uuidString)
-                if writtenRevisions[d.id] == d.revision { continue }
+                if writtenRevisions[d.id] == d.revision { keep.insert(d.id.uuidString); continue }
                 let url = backups.appendingPathComponent(d.id.uuidString)
                 var data = Data()
                 d.editor.buffer.forEachChunk(in: 0..<d.editor.buffer.length) { data.append(contentsOf: $0); return true }
-                try? data.write(to: url, options: .atomic)
-                writtenRevisions[d.id] = d.revision
+                do {
+                    try writeBackup(data, url)
+                    writtenRevisions[d.id] = d.revision
+                    keep.insert(d.id.uuidString)
+                } catch {
+                    // The older backup on disk no longer matches the buffer: restoring it next
+                    // launch would replace the file's text with stale edits. Drop it (below),
+                    // and don't claim a backup in the session.
+                    writtenRevisions[d.id] = nil
+                    failed.insert(d.id)
+                }
             }
         }
         if let items = try? fm.contentsOfDirectory(atPath: backups.path) {
@@ -110,7 +122,28 @@ public final class SessionStore {
         }
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-        if let data = try? enc.encode(state) { try? data.write(to: sessionFile, options: .atomic) }
+        let saved = failed.isEmpty ? state : Self.clearingBackups(failed, in: state)
+        if let data = try? enc.encode(saved) { try? data.write(to: sessionFile, options: .atomic) }
+    }
+
+    /// `state` with `hasBackup` turned off for the tabs of `ids`.
+    static func clearingBackups(_ ids: Set<UUID>, in state: SessionState) -> SessionState {
+        var s = state
+        for w in s.windows.indices {
+            for g in s.windows[w].groups.indices {
+                for t in s.windows[w].groups[g].tabs.indices where ids.contains(s.windows[w].groups[g].tabs[t].documentID) {
+                    s.windows[w].groups[g].tabs[t].hasBackup = false
+                }
+            }
+        }
+        return s
+    }
+
+    /// Dirty documents whose unsaved text has no up-to-date backup: memory-mapped (large) files,
+    /// which are never backed up, and documents whose backup couldn't be written. Quitting with
+    /// hot exit must still ask about these, or their edits are lost.
+    public func documentsWithoutBackup(_ documents: [Document]) -> [Document] {
+        documents.filter { $0.isDirty && ($0.isMapped || writtenRevisions[$0.id] != $0.revision) }
     }
 
     /// Captures a workspace's state.

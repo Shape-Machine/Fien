@@ -21,29 +21,65 @@ extension EditorView: @preconcurrency NSTextInputClient {
         return super.performKeyEquivalent(with: event)
     }
 
-    // MARK: Coordinate space for IME: UTF-16 offsets relative to the start of the primary selection's line.
+    // MARK: Coordinate space for IME
+    //
+    // NSTextInputClient offsets are UTF-16 offsets relative to the start of a text window around
+    // the primary selection / marked range: from the start of its line, but at most
+    // `inputWindowRadius` bytes before it, through the end of its last line, at most
+    // `inputWindowRadius` bytes after it. Anchoring on the caret (not the line start) keeps
+    // press-and-hold accents and IME replacement ranges exact on very long lines. Every method
+    // uses the same window; ranges outside it are ignored rather than clamped.
 
-    var inputBaseLine: Int {
-        let anchor = markedBytes?.lowerBound ?? editor.selections.primary.lower
-        return editor.buffer.line(at: anchor)
+    static let inputWindowRadius = 128 * 1024
+
+    struct InputWindow {
+        /// Buffer byte offset of `bytes[0]`.
+        let start: Int
+        let bytes: [UInt8]
+        let utf16Count: Int
+        var end: Int { start + bytes.count }
+
+        /// UTF-16 offset of buffer byte `offset`, or nil outside the window.
+        func u16(fromByte offset: Int) -> Int? {
+            guard offset >= start, offset <= end else { return nil }
+            return TextUnicode.utf16Offset(ofByte: offset - start, in: bytes)
+        }
+
+        /// UTF-16 offset of `offset`, clamped into the window (for ranges that must be answered).
+        func clampedU16(fromByte offset: Int) -> Int {
+            TextUnicode.utf16Offset(ofByte: min(max(offset, start), end) - start, in: bytes)
+        }
+
+        /// Buffer byte offset of window UTF-16 offset `u`, or nil outside the window.
+        func byteOffset(fromU16 u: Int) -> Int? {
+            guard u >= 0, u <= utf16Count else { return nil }
+            return start + TextUnicode.byteOffset(ofUTF16: u, in: bytes)
+        }
+
+        /// Buffer byte range of a window UTF-16 range, or nil if it isn't entirely inside.
+        func byteRange(_ r: NSRange) -> Range<Int>? {
+            guard r.location != NSNotFound, r.length >= 0,
+                  let lo = byteOffset(fromU16: r.location),
+                  let hi = byteOffset(fromU16: r.location + r.length), lo <= hi else { return nil }
+            return lo..<hi
+        }
     }
 
-    var inputBaseOffset: Int { editor.buffer.lineStart(inputBaseLine) }
-
-    /// Text window used for IME queries: base line through the end of the selection's line (capped).
-    func inputWindowBytes() -> [UInt8] {
-        let base = inputBaseOffset
-        let endLine = editor.buffer.line(at: max(editor.selections.primary.upper, markedBytes?.upperBound ?? 0))
-        let end = min(editor.buffer.lineRange(endLine).upperBound, base + 256 * 1024)
-        return editor.buffer.bytes(in: base..<max(base, end))
-    }
-
-    func u16(from byteOffset: Int, window: [UInt8]) -> Int {
-        TextUnicode.utf16Offset(ofByte: max(0, byteOffset - inputBaseOffset), in: window)
-    }
-
-    func byteOffset(fromU16 u: Int, window: [UInt8]) -> Int {
-        inputBaseOffset + TextUnicode.byteOffset(ofUTF16: u, in: window)
+    func inputWindow() -> InputWindow {
+        let buf = editor.buffer
+        let sel = editor.selections.primary
+        let anchorLo = min(markedBytes?.lowerBound ?? sel.lower, buf.length)
+        let anchorHi = min(max(sel.upper, markedBytes?.upperBound ?? 0, anchorLo), buf.length)
+        let radius = Self.inputWindowRadius
+        var start = max(buf.lineStart(buf.line(at: anchorLo)), anchorLo - radius)
+        // Never start inside a UTF-8 sequence.
+        while start < anchorLo, let b = buf.byte(at: start), b & 0xC0 == 0x80 { start += 1 }
+        let lineEnd = buf.lineRange(buf.line(at: anchorHi)).upperBound
+        var end = max(anchorHi, min(lineEnd, anchorHi + radius))
+        while end > anchorHi, end < buf.length, let b = buf.byte(at: end), b & 0xC0 == 0x80 { end -= 1 }
+        let bytes = buf.bytes(in: start..<max(start, end))
+        return InputWindow(start: start, bytes: bytes,
+                           utf16Count: TextUnicode.utf16Offset(ofByte: bytes.count, in: bytes))
     }
 
     public func insertText(_ string: Any, replacementRange: NSRange) {
@@ -56,10 +92,8 @@ extension EditorView: @preconcurrency NSTextInputClient {
             onTextTyped?(text)
             return
         }
-        if replacementRange.location != NSNotFound {
-            let w = inputWindowBytes()
-            let lo = byteOffset(fromU16: replacementRange.location, window: w)
-            let hi = byteOffset(fromU16: replacementRange.location + replacementRange.length, window: w)
+        if replacementRange.location != NSNotFound, let r = inputWindow().byteRange(replacementRange) {
+            let lo = r.lowerBound, hi = r.upperBound
             editor.transact([TextEdit(range: lo..<hi, string: text)], selections: SelectionSet(caret: lo + text.utf8.count), kind: .typing)
             onTextTyped?(text)
             return
@@ -77,9 +111,8 @@ extension EditorView: @preconcurrency NSTextInputClient {
         let range: Range<Int>
         if let mr = markedBytes {
             range = mr
-        } else if replacementRange.location != NSNotFound {
-            let w = inputWindowBytes()
-            range = byteOffset(fromU16: replacementRange.location, window: w)..<byteOffset(fromU16: replacementRange.location + replacementRange.length, window: w)
+        } else if replacementRange.location != NSNotFound, let r = inputWindow().byteRange(replacementRange) {
+            range = r
         } else {
             // IME composes at the primary selection only.
             if editor.selections.count > 1 { editor.setSelections(editor.selections.single) }
@@ -100,24 +133,24 @@ extension EditorView: @preconcurrency NSTextInputClient {
     }
 
     public func selectedRange() -> NSRange {
-        let w = inputWindowBytes()
+        let w = inputWindow()
         let s = editor.selections.primary
-        let lo = u16(from: s.lower, window: w), hi = u16(from: s.upper, window: w)
-        return NSRange(location: lo, length: hi - lo)
+        let lo = w.clampedU16(fromByte: s.lower), hi = w.clampedU16(fromByte: s.upper)
+        return NSRange(location: lo, length: max(0, hi - lo))
     }
 
     public func markedRange() -> NSRange {
         guard let mr = markedBytes else { return NSRange(location: NSNotFound, length: 0) }
-        let w = inputWindowBytes()
-        let lo = u16(from: mr.lowerBound, window: w), hi = u16(from: mr.upperBound, window: w)
-        return NSRange(location: lo, length: hi - lo)
+        let w = inputWindow()
+        let lo = w.clampedU16(fromByte: mr.lowerBound), hi = w.clampedU16(fromByte: mr.upperBound)
+        return NSRange(location: lo, length: max(0, hi - lo))
     }
 
     public func hasMarkedText() -> Bool { markedBytes != nil }
 
     public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
-        let w = inputWindowBytes()
-        let s = String(decoding: w, as: UTF8.self) as NSString
+        let w = inputWindow()
+        let s = String(decoding: w.bytes, as: UTF8.self) as NSString
         let loc = max(0, min(range.location, s.length))
         let len = max(0, min(range.length, s.length - loc))
         actualRange?.pointee = NSRange(location: loc, length: len)
@@ -127,8 +160,9 @@ extension EditorView: @preconcurrency NSTextInputClient {
     public func validAttributesForMarkedText() -> [NSAttributedString.Key] { [.underlineStyle, .underlineColor] }
 
     public func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
-        let w = inputWindowBytes()
-        let offset = range.location == NSNotFound ? editor.selections.primary.head : byteOffset(fromU16: range.location, window: w)
+        let offset = range.location == NSNotFound
+            ? editor.selections.primary.head
+            : (inputWindow().byteOffset(fromU16: range.location) ?? editor.selections.primary.head)
         actualRange?.pointee = range
         var r = caretRect(for: offset)
         r.size.width = max(1, r.width)
@@ -140,8 +174,7 @@ extension EditorView: @preconcurrency NSTextInputClient {
         guard let window else { return NSNotFound }
         let local = convert(window.convertPoint(fromScreen: point), from: nil)
         let off = offset(at: local)
-        guard editor.buffer.line(at: off) >= inputBaseLine else { return NSNotFound }
-        return u16(from: off, window: inputWindowBytes())
+        return inputWindow().u16(fromByte: off) ?? NSNotFound
     }
 
     public override func doCommand(by selector: Selector) {

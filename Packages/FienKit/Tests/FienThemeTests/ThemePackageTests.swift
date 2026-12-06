@@ -73,6 +73,100 @@ import Testing
         #expect(t.lineHighlight.r > t.background.r)
     }
 
+    @Test func rejectsPackageIDsThatEscapeTheThemesFolder() throws {
+        for (publisher, name) in [("", "./../../.."), ("acme", "../x"), ("..", "x"), ("a/b", "c"), ("acme", ".hidden")] {
+            let src = try tempDir()
+            defer { try? FileManager.default.removeItem(at: src) }
+            try write(#"{ "name": "\#(name)", "publisher": "\#(publisher)", "contributes": { "themes": [ { "label": "X", "path": "./t.json" } ] } }"#,
+                      "package.json", in: src)
+            try write(##"{ "colors": { "editor.background": "#111111" } }"##, "t.json", in: src)
+            #expect(throws: ThemeError.self, "\(publisher).\(name)") { try ThemeExtension.open(directory: src) }
+        }
+        let lib = ThemeLibrary(userThemesDirectory: try tempDir())
+        defer { try? FileManager.default.removeItem(at: lib.userThemesDirectory) }
+        #expect(throws: ThemeError.self) { try lib.uninstall("..") }
+        #expect(throws: ThemeError.self) { try lib.uninstall("a/../../b") }
+        #expect(ThemeExtension.isSafeIDPart("cool-themes"))
+        #expect(ThemeExtension.isSafeIDPart("GitHub"))
+    }
+
+    @Test func zipEntriesLargerThanTheCapAreRefused() throws {
+        let src = try tempDir()
+        defer { try? FileManager.default.removeItem(at: src) }
+        try write(String(repeating: "a", count: 200_000), "big.txt", in: src)
+        let zipURL = src.appendingPathComponent("b.zip")
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = src
+        zip.arguments = ["-q", zipURL.path, "big.txt"]
+        try zip.run(); zip.waitUntilExit()
+        let reader = ZipReader(url: zipURL)
+        #expect(try reader.data("big.txt").count == 200_000)
+        reader.maxBytes = 100_000
+        #expect(throws: ThemeError.self) { try reader.data("big.txt") }
+    }
+
+    private func makeZip(_ files: [String: String], in src: URL) throws -> URL {
+        for (path, text) in files { try write(text, path, in: src) }
+        let zipURL = src.appendingPathComponent("z-\(UUID().uuidString).zip")
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = src
+        zip.arguments = ["-q", zipURL.path] + files.keys.sorted()
+        try zip.run(); zip.waitUntilExit()
+        #expect(zip.terminationStatus == 0)
+        return zipURL
+    }
+
+    @Test func zipTotalUncompressedSizeIsCapped() throws {
+        let src = try tempDir()
+        defer { try? FileManager.default.removeItem(at: src) }
+        let chunk = String(repeating: "a", count: 60_000)
+        let zipURL = try makeZip(["a.txt": chunk, "b.txt": chunk, "c.txt": chunk], in: src)
+        let reader = ZipReader(url: zipURL)
+        #expect(reader.maxTotalBytes == 64 * 1_048_576)
+        reader.maxBytes = 100_000        // every entry is under the per-entry cap...
+        reader.maxTotalBytes = 150_000   // ...but all three together are not
+        #expect(try reader.data("a.txt").count == 60_000)
+        #expect(try reader.data("b.txt").count == 60_000)
+        #expect(reader.totalBytesRead == 120_000)
+        #expect(throws: ThemeError.self) { try reader.data("c.txt") }
+        // Once over the budget, nothing more is read from this archive.
+        #expect(throws: ThemeError.self) { try reader.data("a.txt") }
+    }
+
+    @Test func zipEntryCountIsCapped() throws {
+        let src = try tempDir()
+        defer { try? FileManager.default.removeItem(at: src) }
+        var files: [String: String] = [:]
+        for i in 0..<12 { files["f\(i).txt"] = "x" }
+        let zipURL = try makeZip(files, in: src)
+        let reader = ZipReader(url: zipURL)
+        #expect(reader.maxEntries == 10_000)
+        #expect(try reader.entries().count == 12)
+        reader.maxEntries = 10
+        #expect(throws: ThemeError.self) { try reader.entries() }
+    }
+
+    @Test func versionStringsAreValidated() {
+        for ok in ["1.2.3", "0.0.1-beta.2", "1.0.0+build_5", "2024.1"] { #expect(ThemeExtension.isSafeVersion(ok), "\(ok)") }
+        for bad in ["", "..", "../x", "1/2", ".1", "-1", "1..2", "1.0\u{0}", "1 0", "1.0/../../x", "é1",
+                    String(repeating: "1", count: 65)] {
+            #expect(!ThemeExtension.isSafeVersion(bad), "\(bad)")
+        }
+        for bad in ["", ".", "..", "a/b", "../x", ".hidden", "é", "a b"] { #expect(!ThemeExtension.isSafeIDPart(bad), "\(bad)") }
+    }
+
+    @Test func userThemesDirectoryHonoursSupportDirOverride() {
+        let normal = ThemeLibrary.userThemesDirectory(environment: [:])
+        #expect(normal.path.hasSuffix("Application Support/Fien/Themes"))
+        #expect(ThemeLibrary.userThemesDirectory(environment: ["FIEN_SUPPORT_DIR": ""]) == normal)
+        #if DEBUG
+        let custom = ThemeLibrary.userThemesDirectory(environment: ["FIEN_SUPPORT_DIR": "/tmp/fien-test-support"])
+        #expect(custom.path == "/tmp/fien-test-support/Themes")
+        #endif
+    }
+
     @Test func vsixInstallListAndUninstall() throws {
         let src = try tempDir()
         defer { try? FileManager.default.removeItem(at: src) }

@@ -180,13 +180,17 @@ public enum LanguageRegistry {
     }
 
     /// The language for `path` from user associations: a pattern without "/" matches the file
-    /// name; one with "/" matches the end of the path. The longest matching pattern wins.
+    /// name; one with "/" matches the end of the path at a folder boundary (or the whole path if it
+    /// starts with "/"). Globs: `*` and `?` never cross "/", `**/` matches zero or more folders,
+    /// `/**` everything below. The longest matching pattern wins; equal lengths are tie-broken
+    /// lexicographically so the result never depends on dictionary order.
     public static func associated(path: String, associations: [String: String]) -> Language? {
         let name = (path as NSString).lastPathComponent
-        for (pattern, target) in associations.sorted(by: { $0.key.count > $1.key.count }) {
-            let matches = pattern.contains("/")
-                ? (glob(pattern, path) || glob("*/" + pattern, path))
-                : glob(pattern, name)
+        let ordered = associations.sorted { a, b in
+            a.key.count != b.key.count ? a.key.count > b.key.count : a.key < b.key
+        }
+        for (pattern, target) in ordered {
+            let matches = pattern.contains("/") ? pathGlob(pattern, path) : glob(pattern, name)
             guard matches else { continue }
             let t = target.lowercased()
             if let l = all.first(where: { $0.id == t || $0.name.lowercased() == t }) { return l }
@@ -194,8 +198,36 @@ public enum LanguageRegistry {
         return nil
     }
 
+    /// Matches a single path component (no "/" in `s`); `**` inside a component acts like `*`.
     static func glob(_ pattern: String, _ s: String) -> Bool {
-        fnmatch(pattern.replacingOccurrences(of: "**", with: "*"), s, FNM_CASEFOLD) == 0
+        var p = pattern
+        while p.contains("**") { p = p.replacingOccurrences(of: "**", with: "*") }
+        return fnmatch(p, s, FNM_CASEFOLD | FNM_PATHNAME) == 0
+    }
+
+    /// Matches a slash-containing glob against the end of `path` (component-wise).
+    static func pathGlob(_ pattern: String, _ path: String) -> Bool {
+        let anchored = pattern.hasPrefix("/")
+        var pat = pattern.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        if !anchored { pat.insert("**", at: 0) }
+        let comps = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        return matchComponents(pat[...], comps[...])
+    }
+
+    private static func matchComponents(_ p: ArraySlice<String>, _ s: ArraySlice<String>) -> Bool {
+        guard let first = p.first else { return s.isEmpty }
+        if first == "**" {
+            let rest = p.dropFirst()
+            if rest.first == "**" { return matchComponents(rest, s) }
+            var i = s.startIndex
+            while true {
+                if matchComponents(rest, s[i...]) { return true }
+                if i == s.endIndex { return false }
+                i += 1
+            }
+        }
+        guard let head = s.first, glob(first, head) else { return false }
+        return matchComponents(p.dropFirst(), s.dropFirst())
     }
 
     /// Extensions with a dot in them (`html.erb`, `blade.php`) win over the last extension.

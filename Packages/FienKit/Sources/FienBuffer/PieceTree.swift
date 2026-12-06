@@ -81,9 +81,14 @@ enum Treap {
             return (n.with(right: a), b)
         }
         let (p1, p2) = n.piece.split(at: k - lb)
+        // The second fragment gets a fresh priority (capped at the node's, keeping the heap
+        // property). Reusing the node's priority for both halves made every fragment of a
+        // repeatedly split piece share one priority, degenerating the treap into a list: an
+        // edit per line over a large file became O(n²).
+        let fragment = Node(piece: p2, left: nil, right: nil, priority: UInt32.random(in: 0...n.priority))
         return (
             Node(piece: p1, left: n.left, right: nil, priority: n.priority),
-            Node(piece: p2, left: nil, right: n.right, priority: n.priority)
+            merge(fragment, n.right)
         )
     }
 

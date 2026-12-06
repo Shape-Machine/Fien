@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import FienTheme
 
@@ -15,6 +16,8 @@ public struct CatalogEntry: Identifiable, Sendable, Hashable {
     public let updated: Date?
     public let iconURL: URL?
     public let downloadURL: URL
+    /// The registry's SHA-256 checksum file for the `.vsix` (`files.sha256`), when it publishes one.
+    public var sha256URL: URL?
     /// The color themes it contributes (from its package.json). Empty for icon themes and the like.
     public var variants: [ThemeVariant] = []
 
@@ -72,8 +75,16 @@ public struct OpenVSXClient: Sendable {
         return (list.compactMap(Self.entry), root["totalSize"] as? Int ?? list.count)
     }
 
+    /// Whether Open VSX coordinates are plain identifiers, safe in URL paths and file names.
+    public static func isSafe(namespace: String, name: String, version: String) -> Bool {
+        ThemeExtension.isSafeIDPart(namespace) && ThemeExtension.isSafeIDPart(name) && ThemeExtension.isSafeVersion(version)
+    }
+
     /// The latest published version of an extension.
     public func latest(namespace: String, name: String) async throws -> CatalogEntry {
+        guard ThemeExtension.isSafeIDPart(namespace), ThemeExtension.isSafeIDPart(name) else {
+            throw StoreError.badResponse("invalid extension id")
+        }
         let root = try await json(baseURL.appendingPathComponent(namespace).appendingPathComponent(name))
         guard let e = Self.entry(root) else { throw StoreError.badResponse("no such extension") }
         return e
@@ -81,6 +92,9 @@ public struct OpenVSXClient: Sendable {
 
     /// The color themes an extension contributes, read from its package.json.
     public func variants(for e: CatalogEntry) async throws -> [ThemeVariant] {
+        guard Self.isSafe(namespace: e.namespace, name: e.name, version: e.version) else {
+            throw StoreError.badResponse("invalid extension id")
+        }
         let url = baseURL.appendingPathComponent(e.namespace).appendingPathComponent(e.name)
             .appendingPathComponent(e.version).appendingPathComponent("file/package.json")
         let pkg = try await json(url)
@@ -96,14 +110,72 @@ public struct OpenVSXClient: Sendable {
         }
     }
 
-    /// Downloads a `.vsix` to `destination` (atomically).
-    public func download(_ url: URL, to destination: URL) async throws {
-        let (tmp, response) = try await session.download(from: url)
-        try Self.check(response)
+    /// Downloads a `.vsix` to `destination`. The file is verified before it is put in place: its
+    /// SHA-256 must match the registry's checksum file (when `sha256URL` is given and the registry
+    /// has one) and it must open as an extension package. A download that fails either check is
+    /// deleted and reported; `destination` only ever receives a verified file (atomic rename).
+    public func download(_ url: URL, to destination: URL, sha256URL: URL? = nil) async throws {
         let fm = FileManager.default
-        try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-        try fm.moveItem(at: tmp, to: destination)
+        let dir = destination.deletingLastPathComponent()
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let (tmp, response) = try await session.download(from: url)
+        let staged = dir.appendingPathComponent(".download-\(UUID().uuidString).vsix")
+        do {
+            try Self.check(response)
+            try fm.moveItem(at: tmp, to: staged)
+        } catch {
+            try? fm.removeItem(at: tmp)
+            throw error
+        }
+        do {
+            if let sha256URL, let expected = try await expectedSHA256(sha256URL) {
+                let actual = try Self.sha256(ofFile: staged)
+                guard actual == expected else {
+                    throw StoreError.badResponse("The download of \(destination.lastPathComponent) is corrupt (checksum mismatch).")
+                }
+            }
+            do {
+                _ = try ThemeExtension.open(vsix: staged)
+            } catch {
+                throw StoreError.badResponse("The download of \(destination.lastPathComponent) isn't a valid extension package: \(error)")
+            }
+            guard rename(staged.path, destination.path) == 0 else {
+                throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
+            }
+        } catch {
+            try? fm.removeItem(at: staged)
+            throw error
+        }
+    }
+
+    /// The hex digest in a registry checksum file (`<hex>` or `<hex>  <file name>`), or nil when the
+    /// registry has none for this version (HTTP 404).
+    func expectedSHA256(_ url: URL) async throws -> String? {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 20
+        let (data, response) = try await session.data(for: req)
+        if let h = response as? HTTPURLResponse, h.statusCode == 404 { return nil }
+        try Self.check(response)
+        guard let digest = Self.parseSHA256(String(decoding: data, as: UTF8.self)) else {
+            throw StoreError.badResponse("Open VSX returned an unreadable checksum")
+        }
+        return digest
+    }
+
+    static func parseSHA256(_ text: String) -> String? {
+        guard let first = text.split(whereSeparator: { $0.isWhitespace }).first else { return nil }
+        let hex = first.lowercased()
+        guard hex.count == 64, hex.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return hex
+    }
+
+    /// Lowercase hex SHA-256 of a file, read in chunks.
+    static func sha256(ofFile url: URL) throws -> String {
+        let h = try FileHandle(forReadingFrom: url)
+        defer { try? h.close() }
+        var hasher = SHA256()
+        while let chunk = try h.read(upToCount: 1 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private func json(_ url: URL) async throws -> [String: Any] {
@@ -130,6 +202,9 @@ public struct OpenVSXClient: Sendable {
               let files = o["files"] as? [String: Any], let dl = (files["download"] as? String).flatMap(URL.init(string:))
         else { return nil }
         if o["deprecated"] as? Bool == true { return nil }
+        // namespace, name and version end up in URL paths and in the cache file name: refuse anything
+        // that could traverse paths (`..`, `/`) or is otherwise not a plain identifier.
+        guard Self.isSafe(namespace: ns, name: name, version: version) else { return nil }
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return CatalogEntry(
@@ -141,7 +216,8 @@ public struct OpenVSXClient: Sendable {
             rating: o["averageRating"] as? Double,
             updated: (o["timestamp"] as? String).flatMap { iso.date(from: $0) },
             iconURL: (files["icon"] as? String).flatMap(URL.init(string:)),
-            downloadURL: dl)
+            downloadURL: dl,
+            sha256URL: (files["sha256"] as? String).flatMap(URL.init(string:)))
     }
 }
 

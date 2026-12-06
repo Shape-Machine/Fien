@@ -74,6 +74,18 @@ private struct RepoSection: View {
         let showsBody = !isCollapsed && !(isClean && !git.amend && git.lastError == nil)
         VStack(alignment: .leading, spacing: 0) {
             header(snap, isClean: isClean)
+            if let statusError = git.statusError {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text("Couldn’t read git status: \(statusError.trimmingCharacters(in: .whitespacesAndNewlines))")
+                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .font(.ui(11))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 4)
+            }
             if showsBody {
                 CommitBox(git: git, canCommit: !(snap?.staged.isEmpty ?? true) || git.amend, branch: snap?.headLabel)
                     .padding(.horizontal, 10)
@@ -163,6 +175,14 @@ private struct RepoSection: View {
             Spacer(minLength: 4)
             if showsSync {
                 if let busy = git.busy { ProgressView().controlSize(.mini).help(busy) }
+                // Commits/push/pull have no timeout: a hung hook or credential prompt must be cancellable.
+                if git.canCancelAction {
+                    Button("Cancel") { git.cancelAction() }
+                        .buttonStyle(.plain)
+                        .font(.ui(11))
+                        .foregroundStyle(.secondary)
+                        .help("Stop \(git.busy ?? "the running git action")")
+                }
                 Group {
                     iconButton("arrow.trianglehead.2.clockwise", "Fetch") { controller.sync(.fetch, git) }
                     iconButton("arrow.down", behind > 0 ? "Pull \(behind) commits" : "Pull") { controller.sync(.pull, git) }
@@ -338,6 +358,9 @@ private struct CommitBox: View {
     let canCommit: Bool
     let branch: String?
     @FocusState private var focused: Bool
+    /// Set synchronously when a commit starts: `git.busy` is only set once the async commit runs,
+    /// so a quick second ⌘↩ would otherwise start a second commit.
+    @State private var committing = false
 
     /// Subject lines over this many characters get a hint (the 50/72 convention).
     static let subjectLimit = 50
@@ -378,7 +401,7 @@ private struct CommitBox: View {
                         .help("Subject lines read best at \(Self.subjectLimit) characters or fewer; wrap the body at 72.")
                 }
                 Spacer(minLength: 0)
-                let enabled = canCommit && !blank && git.busy == nil
+                let enabled = canCommit && !blank && git.busy == nil && !committing
                 Group {
                     // A disabled prominent button still reads as active: use a plain one until it can commit.
                     if enabled {
@@ -394,7 +417,12 @@ private struct CommitBox: View {
     }
 
     private func commit() {
+        guard !committing, git.busy == nil else { return }
         guard canCommit else { git.lastError = "Nothing is staged. Stage changes to commit them."; return }
-        Task { await git.commit() }
+        committing = true
+        Task {
+            _ = await git.commit()
+            committing = false
+        }
     }
 }

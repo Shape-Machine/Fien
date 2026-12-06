@@ -184,11 +184,31 @@ public final class ServerPool<Client: AnyObject & Sendable, Holder: ServerPoolHo
         entry.holders[ObjectIdentifier(holder)] = WeakHolder(holder)
         entry.lastUse = .now
         if let c = entry.client { return c }
-        if let t = entry.starting { return await t.value }
-        startCount += 1
-        let task = Task { @MainActor in await start() }
-        entry.starting = task
+        let task: Task<Client?, Never>
+        if let t = entry.starting {
+            task = t
+        } else {
+            startCount += 1
+            // Registration happens inside the shared task, so every waiter (not just the caller that
+            // started it) observes the same outcome once it resumes, regardless of resumption order.
+            task = Task { @MainActor [weak self] in
+                let c = await start()
+                guard let self else { return nil }
+                return self.finishStart(key, entry: entry, client: c)
+            }
+            entry.starting = task
+        }
         let c = await task.value
+        // The server may have been stopped (restart, release, idle shutdown, exit) between the start
+        // completing and this waiter resuming: never hand out a client the pool no longer owns.
+        guard let c, entries[key] === entry, entry.client === c else { return nil }
+        entry.lastUse = .now
+        return c
+    }
+
+    /// Bookkeeping once a start finishes. Returns the registered client, or nil if the start failed
+    /// or the entry was retired meanwhile (in which case the new process is stopped, not leaked).
+    private func finishStart(_ key: ServerPoolKey, entry: Entry, client c: Client?) -> Client? {
         entry.starting = nil
         guard entries[key] === entry else {
             // Restarted/stopped while starting: don't leak the process.

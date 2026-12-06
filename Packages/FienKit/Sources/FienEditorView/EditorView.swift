@@ -13,12 +13,25 @@ public final class EditorView: NSView {
     public var style: EditorStyle { didSet { styleChanged(old: oldValue) } }
     public var highlighter: SyntaxHighlighter? {
         didSet {
-            highlighter?.onReparse = { [weak self] in self?.highlightCacheKey = nil; self?.needsDisplay = true }
+            // Every pane showing this highlighter must hear about background parses, not only the
+            // last one to set `onReparse` (split panes share one document and one highlighter).
+            if let token = reparseToken { ReparseObservers.remove(token) }
+            reparseToken = highlighter.map { h in
+                ReparseObservers.add(h) { [weak self] in self?.highlightCacheKey = nil; self?.needsDisplay = true }
+            }
             highlightCacheKey = nil
             needsDisplay = true
         }
     }
-    public var decorations = EditorDecorations() { didSet { needsDisplay = true } }
+    public var decorations = EditorDecorations() { didSet { diagnosticIndexCache = nil; needsDisplay = true } }
+    var diagnosticIndexCache: DiagnosticIndex?
+    /// Diagnostics indexed by position (rebuilt once per decorations change, not per redraw).
+    var diagnosticIndex: DiagnosticIndex {
+        if let d = diagnosticIndexCache { return d }
+        let d = DiagnosticIndex(decorations.diagnostics)
+        diagnosticIndexCache = d
+        return d
+    }
 
     // Callbacks to the workspace.
     /// Return true if the key event was handled (keymap). Called before text input handling.
@@ -47,6 +60,15 @@ public final class EditorView: NSView {
     var markedBytes: Range<Int>?
     var markedSelectedOffset: Int = 0
     var observerIDs: [UUID] = []
+    var reparseToken: ReparseObservers.Token?
+    /// This view's own display map (soft-wrap rows + a mirror of the editor's folds). Split panes
+    /// on one document share an `Editor` but each has its own width, so wrap layout is per view.
+    /// The shared `editor.display` (used by editor commands like visual-row motion) follows the
+    /// pane the user is working in.
+    let viewDisplay: DisplayMap
+    var viewDisplayVersion: Int
+    /// Wrap columns last requested for this view (the map may clamp or disable wrapping).
+    var requestedWrapColumns: Int?
     var highlightCacheKey: (version: Int, range: Range<Int>)? {
         didSet { if highlightCacheKey == nil { highlightRevision &+= 1 } }
     }
@@ -89,6 +111,10 @@ public final class EditorView: NSView {
         self.theme = theme
         self.style = style
         self.metrics = FontMetrics(style: style)
+        self.viewDisplay = DisplayMap(tabSize: editor.config.tabSize)
+        self.viewDisplayVersion = editor.version
+        viewDisplay.configure(buffer: editor.buffer, wrapWidth: nil, tabSize: editor.config.tabSize)
+        for f in editor.display.folds { viewDisplay.fold(f) }
         super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
         wantsLayer = true
         layerContentsRedrawPolicy = .onSetNeedsDisplay
@@ -105,6 +131,8 @@ public final class EditorView: NSView {
 
     isolated deinit {
         for id in observerIDs { editor.removeObserver(id) }
+        if let reparseToken { ReparseObservers.remove(reparseToken) }
+        ActivePane.forget(self, editor: editor)
         blinkTimer?.invalidate()
         hoverTimer?.invalidate()
         autoscrollTimer?.invalidate()
@@ -117,6 +145,8 @@ public final class EditorView: NSView {
 
     public override func becomeFirstResponder() -> Bool {
         isFirstResponderCached = true
+        ActivePane.set(self, editor: editor)
+        syncSharedDisplay()
         restartBlink()
         onFocusChange?(true)
         needsDisplay = true
@@ -125,9 +155,33 @@ public final class EditorView: NSView {
 
     public override func resignFirstResponder() -> Bool {
         isFirstResponderCached = false
+        restartBlink()
         onFocusChange?(false)
         needsDisplay = true
         return true
+    }
+
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if let old = window {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: old)
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: old)
+        }
+        if let newWindow {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowKeyChanged), name: NSWindow.didBecomeKeyNotification, object: newWindow)
+            NotificationCenter.default.addObserver(self, selector: #selector(windowKeyChanged), name: NSWindow.didResignKeyNotification, object: newWindow)
+        }
+    }
+
+    public override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { isFirstResponderCached = false }
+        restartBlink()
+    }
+
+    @objc func windowKeyChanged() {
+        restartBlink()
+        needsDisplay = true
     }
 
     func updateBackground() {
@@ -165,7 +219,7 @@ public final class EditorView: NSView {
     var scrollerThickness: CGFloat { NSScroller.scrollerWidth(for: .regular, scrollerStyle: NSScroller.preferredScrollerStyle) * (NSScroller.preferredScrollerStyle == .overlay ? 0 : 1) }
 
     var contentHeight: CGFloat {
-        let rows = CGFloat(editor.display.rowCount)
+        let rows = CGFloat(display.rowCount)
         let extra = style.scrollPastEnd ? max(0, bounds.height - lineHeight * 3) : EditorView.textInsetTop
         return rows * lineHeight + EditorView.textInsetTop + extra
     }
@@ -178,14 +232,14 @@ public final class EditorView: NSView {
     public var visibleRowRange: Range<Int> {
         let first = max(0, Int(floor((scrollY - EditorView.textInsetTop) / lineHeight)))
         let count = Int(ceil(bounds.height / lineHeight)) + 2
-        return first..<min(editor.display.rowCount, first + count)
+        return first..<min(display.rowCount, first + count)
     }
 
     public var visibleLineRange: Range<Int> {
         let rows = visibleRowRange
         guard !rows.isEmpty else { return 0..<1 }
-        let a = editor.display.location(ofRow: rows.lowerBound).line
-        let b = editor.display.location(ofRow: rows.upperBound - 1).line
+        let a = display.location(ofRow: rows.lowerBound).line
+        let b = display.location(ofRow: rows.upperBound - 1).line
         return a..<(b + 1)
     }
 
@@ -201,18 +255,85 @@ public final class EditorView: NSView {
 
     func updateWrapWidth(force: Bool) {
         let cols: Int? = style.wordWrap && !editor.isLargeFile ? max(20, Int((textAreaWidth - 16) / metrics.charWidth)) : nil
-        if force || cols != editor.display.wrapWidth {
-            let primaryLine = editor.buffer.line(at: editor.selections.primary.head)
-            let topLine = visibleLineRange.lowerBound
-            editor.display.configure(buffer: editor.buffer, wrapWidth: cols, tabSize: editor.config.tabSize)
+        if force || cols != requestedWrapColumns {
+            requestedWrapColumns = cols
+            let anchor = scrollAnchor()
+            viewDisplay.configure(buffer: editor.buffer, wrapWidth: cols, tabSize: editor.config.tabSize)
+            syncSharedDisplay()
             layoutCache.invalidateAll()
             if cols != nil { scrollX = 0 }
-            _ = primaryLine
-            scrollY = max(0, CGFloat(editor.display.row(forLine: topLine)) * lineHeight)
-            clampScroll()
+            restoreScrollAnchor(anchor)
             updateScrollers()
             needsDisplay = true
         }
+    }
+
+    // MARK: Per-view display map
+
+    /// The display map this view lays out and hit-tests with (see `viewDisplay`).
+    var display: DisplayMap {
+        if viewDisplayVersion != editor.version || viewDisplay.tabSize != editor.config.tabSize { resyncDisplay() }
+        return viewDisplay
+    }
+
+    /// Full resync (safety net when an edit reached us before our change observer ran, or the tab
+    /// size changed): rebuild rows for the current buffer and mirror the editor's folds.
+    func resyncDisplay() {
+        viewDisplayVersion = editor.version
+        if viewDisplay.tabSize != editor.config.tabSize {
+            viewDisplay.configure(buffer: editor.buffer, wrapWidth: requestedWrapColumns, tabSize: editor.config.tabSize)
+        }
+        viewDisplay.rebuild(editor.buffer)
+        syncFolds()
+        layoutCache.invalidateAll()
+    }
+
+    /// Mirrors the editor's folds (folding is per document; only wrap is per view).
+    func syncFolds() {
+        let target = editor.display.folds
+        guard viewDisplay.folds != target else { return }
+        viewDisplay.unfoldAll()
+        for f in target { viewDisplay.fold(f) }
+    }
+
+    /// Applies an editor change to this view's display map (same line bookkeeping as `Editor`).
+    func applyChangeToDisplay(_ change: EditorChange) {
+        guard viewDisplayVersion != change.version else { return }  // already resynced lazily
+        viewDisplayVersion = change.version
+        // Per-edit invalidation: distant multi-caret edits don't re-wrap the lines between them.
+        viewDisplay.apply(change)
+        syncFolds()
+    }
+
+    /// When this is the pane the user is working in, the editor's shared display map (which
+    /// drives visual-row motion commands) adopts this pane's wrap width.
+    func syncSharedDisplay() {
+        guard ActivePane.isActive(self, editor: editor) else { return }
+        if editor.display.wrapWidth != viewDisplay.wrapWidth || editor.display.tabSize != editor.config.tabSize {
+            editor.display.configure(buffer: editor.buffer, wrapWidth: viewDisplay.wrapWidth, tabSize: editor.config.tabSize)
+        }
+    }
+
+    /// The topmost visible row as (line, subrow, pixel offset into that row): survives re-wrap.
+    struct ScrollAnchor { var line: Int; var subrow: Int; var offset: CGFloat }
+
+    func scrollAnchor() -> ScrollAnchor {
+        let rows = display.rowCount
+        guard rows > 0 else { return ScrollAnchor(line: 0, subrow: 0, offset: 0) }
+        // Row tops sit at row * lineHeight + textInsetTop in content coordinates.
+        let rowF = (scrollY - EditorView.textInsetTop) / lineHeight
+        let row = max(0, min(rows - 1, Int(floor(rowF))))
+        let (line, sub) = display.location(ofRow: row)
+        let offset = scrollY - (CGFloat(row) * lineHeight + EditorView.textInsetTop)
+        return ScrollAnchor(line: line, subrow: sub, offset: offset)
+    }
+
+    func restoreScrollAnchor(_ a: ScrollAnchor) {
+        let line = min(a.line, max(0, editor.buffer.lineCount - 1))
+        let sub = min(a.subrow, max(0, display.rows(inLine: line) - 1))
+        let row = display.row(forLine: line) + (display.isHidden(line) ? 0 : sub)
+        scrollY = CGFloat(row) * lineHeight + EditorView.textInsetTop + a.offset
+        clampScroll()
     }
 
     // MARK: Scrolling
@@ -298,8 +419,8 @@ public final class EditorView: NSView {
     }
 
     public func scroll(toLine line: Int, center: Bool = true) {
-        let row = editor.display.row(forLine: line)
-        let y = CGFloat(row) * lineHeight
+        let row = display.row(forLine: line)
+        let y = CGFloat(row) * lineHeight + EditorView.textInsetTop
         scrollY = center ? y - bounds.height / 3 : y
         clampScroll()
         updateScrollers()
@@ -310,7 +431,8 @@ public final class EditorView: NSView {
     public var firstVisibleLine: Int { visibleLineRange.lowerBound }
 
     public func setScrollPosition(topLine: Int) {
-        scrollY = CGFloat(editor.display.row(forLine: topLine)) * lineHeight
+        // Include the top inset so `firstVisibleLine` reads back the same line (no creep).
+        scrollY = CGFloat(display.row(forLine: topLine)) * lineHeight + EditorView.textInsetTop
         clampScroll()
         updateScrollers()
         needsDisplay = true
@@ -318,6 +440,7 @@ public final class EditorView: NSView {
 
     /// Ensures the primary caret is visible.
     public func scrollToCaret(center: Bool = false) {
+        let oldScroll = (scrollY, scrollX)
         let head = editor.selections.primary.head
         let (row, x) = rowAndX(forOffset: head)
         let top = CGFloat(row) * lineHeight + EditorView.textInsetTop
@@ -337,16 +460,28 @@ public final class EditorView: NSView {
         clampScroll()
         updateScrollers()
         needsDisplay = true
+        // Typing calls this on every keystroke: only report a viewport change when the view
+        // actually moved (listeners dismiss popups on scroll), and flag it as caret-following.
+        guard (scrollY, scrollX) != oldScroll else { return }
+        isFollowingCaret = true
+        defer { isFollowingCaret = false }
         onViewportChange?()
     }
+
+    /// True while `onViewportChange` is reporting a scroll that only followed the caret (typing,
+    /// cursor motion), as opposed to the user scrolling the view.
+    public private(set) var isFollowingCaret = false
 
     // MARK: Change handling
 
     func editorDidChange(_ change: EditorChange) {
+        applyChangeToDisplay(change)
         highlightCacheKey = nil
-        if markedBytes != nil && !change.isUndoRedo && !applyingMarked { markedBytes = nil }
-        if !style.wordWrap == false || editor.display.wrapWidth != nil {
-            // DisplayMap already updated by the editor.
+        if markedBytes != nil && !applyingMarked {
+            // Any other change (undo, an LSP edit, a reload, the other split pane) moves or removes
+            // the composed text: end the composition so the next key doesn't overwrite real text.
+            markedBytes = nil
+            inputContext?.discardMarkedText()
         }
         let oldGutter = String(change.oldBuffer.lineCount).count, newGutter = String(change.newBuffer.lineCount).count
         if oldGutter != newGutter { layoutScrollers() }
@@ -359,7 +494,9 @@ public final class EditorView: NSView {
 
     func selectionDidChange() {
         restartBlink()
-        if !suppressAutoScroll { scrollToCaret() }
+        // Only the pane the user is working in follows the caret; another split pane on the
+        // same document keeps its own scroll position.
+        if !suppressAutoScroll && ActivePane.isActive(self, editor: editor) { scrollToCaret() }
         needsDisplay = true
         inputContext?.invalidateCharacterCoordinates()
         NSAccessibility.post(element: self, notification: .selectedTextChanged)
@@ -368,6 +505,7 @@ public final class EditorView: NSView {
     var suppressAutoScroll = false
 
     func displayDidChange() {
+        syncFolds()
         layoutCache.invalidateAll()
         clampScroll()
         updateScrollers()
@@ -378,8 +516,10 @@ public final class EditorView: NSView {
 
     func restartBlink() {
         blinkTimer?.invalidate()
+        blinkTimer = nil
         caretVisible = true
-        guard style.cursorBlink else { return }
+        // Only the focused pane in the key window blinks; others draw a steady (or no) caret.
+        guard style.cursorBlink, isFirstResponderCached, window?.isKeyWindow == true else { return }
         blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.53, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -407,9 +547,9 @@ public final class EditorView: NSView {
         let start = buf.lineStart(line)
         let bytes = buf.lineBytes(line)
         let col = min(offset - start, bytes.count)
-        let br = editor.display.breaks(forLine: line, bytes: bytes)
+        let br = display.breaks(forLine: line, bytes: bytes)
         let sub = (br.starts.lastIndex { $0 <= col }) ?? 0
-        let row = editor.display.row(forLine: line) + (editor.display.isHidden(line) ? 0 : sub)
+        let row = display.row(forLine: line) + (display.isHidden(line) ? 0 : sub)
         let layout = geometryLayout(subrow: sub, bytes: bytes, breaks: br, lineStart: start)
         return (row, layout.x(forByte: col))
     }
@@ -432,7 +572,8 @@ public final class EditorView: NSView {
     func rowLayout(subrow: Int, bytes: [UInt8], breaks: DisplayMap.WrapBreaks, lineStart: Int, spans: [HighlightSpan], bytesHash: Int? = nil) -> RowLayout {
         let b = rowBounds(subrow: subrow, bytes: bytes, breaks: breaks)
         return layoutCache.layout(bytes: bytes, bytesHash: bytesHash ?? EditorView.hashBytes(bytes), start: b.start, end: b.end, xOffset: b.xOffset,
-                                  spans: spans, lineStartOffset: lineStart, metrics: metrics, theme: theme, tabSize: editor.config.tabSize)
+                                  spans: spans, lineStartOffset: lineStart, metrics: metrics, theme: theme, tabSize: editor.config.tabSize,
+                                  languageID: editor.language.id)
     }
 
     /// Layout for geometry (caret placement, hit testing): reuses the drawn layout when cached.
@@ -440,7 +581,7 @@ public final class EditorView: NSView {
         let b = rowBounds(subrow: subrow, bytes: bytes, breaks: breaks)
         return layoutCache.geometryLayout(bytes: bytes, bytesHash: bytesHash ?? EditorView.hashBytes(bytes), start: b.start, end: b.end, xOffset: b.xOffset,
                                           lineStartOffset: lineStart, spans: { [self] in lineSpansForGeometry(lineStart: lineStart, length: bytes.count) },
-                                          metrics: metrics, theme: theme, tabSize: editor.config.tabSize)
+                                          metrics: metrics, theme: theme, tabSize: editor.config.tabSize, languageID: editor.language.id)
     }
 
     /// Highlights for one line, filtered the same way `collectVisibleRows` does (used on geometry misses).
@@ -468,12 +609,12 @@ public final class EditorView: NSView {
         let rowF = (point.y + scrollY - EditorView.textInsetTop) / lineHeight
         if rowF < 0 { return 0 }
         let row = Int(rowF)
-        if row >= editor.display.rowCount { return editor.buffer.length }
-        let (line, sub) = editor.display.location(ofRow: row)
+        if row >= display.rowCount { return editor.buffer.length }
+        let (line, sub) = display.location(ofRow: row)
         let buf = editor.buffer
         let start = buf.lineStart(line)
         let bytes = buf.lineBytes(line)
-        let br = editor.display.breaks(forLine: line, bytes: bytes)
+        let br = display.breaks(forLine: line, bytes: bytes)
         let layout = geometryLayout(subrow: sub, bytes: bytes, breaks: br, lineStart: start)
         let x = point.x - textOriginX + scrollX
         var col = layout.byte(forX: x)
@@ -487,8 +628,8 @@ public final class EditorView: NSView {
     /// (line, display column) for a point (for column selection).
     func lineAndColumn(at point: NSPoint) -> (line: Int, column: Int) {
         let rowF = (point.y + scrollY - EditorView.textInsetTop) / lineHeight
-        let row = max(0, min(editor.display.rowCount - 1, Int(rowF)))
-        let (line, _) = editor.display.location(ofRow: row)
+        let row = max(0, min(display.rowCount - 1, Int(rowF)))
+        let (line, _) = display.location(ofRow: row)
         let x = point.x - textOriginX + scrollX
         let column = max(0, Int((x / metrics.charWidth).rounded()))
         return (line, column)

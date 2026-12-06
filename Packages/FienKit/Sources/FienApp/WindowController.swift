@@ -214,6 +214,9 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
             d.topLine = v.firstVisibleLine
             self.spell.schedule(doc: d, lines: v.visibleLineRange, enabled: self.spellEnabled(for: d))
             self.hover.hide()
+            // Scrolling only to follow the caret (typing) keeps completion and signature help open:
+            // those popups close themselves when the caret leaves the word / on Esc / on ")".
+            guard !v.isFollowingCaret else { return }
             self.signature.hide()
             if let k = self.editorViews.first(where: { $0.value === v })?.key { self.completions[k]?.hide() }
         }
@@ -490,19 +493,27 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
     // MARK: NSWindowDelegate
 
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
-        confirmCloseDirtyDocuments(workspace.dirtyDocuments)
+        guard Self.confirmTerminateRunningJobs(terminals) else { return false }
+        return confirmCloseDirtyDocuments(workspace.dirtyDocuments)
     }
 
     public func windowWillClose(_ notification: Notification) {
         for w in waiters { w.done() }
         waiters = []
-        for t in terminals { t.terminate() }
+        for t in terminals {
+            t.onExit = nil   // its handler would mutate tabs of a window that is going away
+            t.terminate()
+        }
         for c in completions.values { c.hide() }
         hover.hide()
         signature.hide()
         let ws = workspace
+        ws.close()
         Task { await ws.shutdown() }
         app.windowClosed(self)
+        // The hosting view's RootView holds this controller: drop it so the controller, its
+        // workspace and their file watchers are freed.
+        window?.contentView = nil
     }
 
     public func windowDidBecomeKey(_ notification: Notification) {

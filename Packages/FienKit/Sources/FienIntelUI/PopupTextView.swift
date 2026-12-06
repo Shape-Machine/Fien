@@ -2,12 +2,12 @@ import AppKit
 
 /// A scrollable, read-only attributed text area with a transparent background, sized to its content.
 @MainActor
-final class PopupTextView {
+final class PopupTextView: NSObject, NSTextViewDelegate {
     let scrollView: NSScrollView
     let textView: NSTextView
     let inset = NSSize(width: 10, height: 8)
 
-    init() {
+    override init() {
         scrollView = NSScrollView(frame: .zero)
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
@@ -31,6 +31,32 @@ final class PopupTextView {
         tv.linkTextAttributes = [.cursor: NSCursor.pointingHand]
         textView = tv
         scrollView.documentView = tv
+        super.init()
+        tv.delegate = self
+    }
+
+    /// What clicking a link in hover/doc text (server-supplied markdown) may do.
+    enum LinkAction: Equatable { case open(URL), reveal(URL), ignore }
+
+    /// Only web and mail links open; `file:` links are revealed in Finder (never launched);
+    /// any other scheme (custom app handlers, `javascript:` …) is ignored.
+    nonisolated static func action(for link: Any) -> LinkAction {
+        let url: URL? = (link as? URL) ?? (link as? String).flatMap { URL(string: $0) }
+        guard let url, let scheme = url.scheme?.lowercased() else { return .ignore }
+        switch scheme {
+        case "http", "https", "mailto": return .open(url)
+        case "file": return .reveal(url)
+        default: return .ignore
+        }
+    }
+
+    func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
+        switch Self.action(for: link) {
+        case .open(let u): NSWorkspace.shared.open(u)
+        case .reveal(let u): NSWorkspace.shared.activateFileViewerSelecting([u])
+        case .ignore: NSSound.beep()
+        }
+        return true  // handled: never fall back to NSTextView's default (opens any scheme)
     }
 
     func setText(_ s: NSAttributedString) {

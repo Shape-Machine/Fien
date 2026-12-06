@@ -165,11 +165,26 @@ public final class AppController: NSObject, NSApplicationDelegate {
 
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let hotExit = settings.settings.hotExit
+        if !WorkspaceWindowController.confirmTerminateRunningJobs(windows.flatMap(\.terminals)) {
+            return .terminateCancel
+        }
         if !hotExit {
             for w in windows where !w.confirmCloseDirtyDocuments(w.workspace.dirtyDocuments) { return .terminateCancel }
         }
         isTerminating = true
         saveSessionNow()
+        if hotExit {
+            // Hot exit can't keep edits it couldn't back up (large mapped files, failed writes).
+            for w in windows {
+                let unbacked = sessions.documentsWithoutBackup(w.workspace.dirtyDocuments)
+                if !unbacked.isEmpty, !w.confirmCloseDirtyDocuments(unbacked) {
+                    isTerminating = false
+                    return .terminateCancel
+                }
+            }
+            // The prompts may have saved or discarded documents: record the final state.
+            saveSessionNow()
+        }
         ipc?.stop()
         let ws = windows.map(\.workspace)
         Task {
@@ -220,7 +235,10 @@ public final class AppController: NSObject, NSApplicationDelegate {
                 } else if !forceNew, let w = activeWindow, w.workspace.rootURL == nil, w.workspace.dirtyDocuments.isEmpty,
                           w.workspace.allDocuments.allSatisfy({ $0.url == nil }) {
                     w.workspace.setRoot(u)
-                    for d in w.workspace.allDocuments where d.editor.buffer.length == 0 { w.workspace.close(d, force: true) }
+                    // Only drop pristine untitled text tabs. Terminal (and settings/diff) tabs also have
+                    // no URL and an empty buffer, but closing them here would orphan running shells.
+                    for d in w.workspace.allDocuments where d.kind == .text && d.editor.buffer.length == 0 { w.workspace.close(d, force: true) }
+                    w.pruneEditorViews()
                     noteRecent(folder: u)
                 } else {
                     newWindow(root: u)

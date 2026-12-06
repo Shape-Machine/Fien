@@ -65,24 +65,60 @@ extension Theme {
 
 /// Parses Sublime's color syntax: hex, `rgb()`/`rgba()`, `hsl()`/`hsla()`, CSS color names,
 /// `var(name)` and `color(<color> alpha(…) blend(<color> p%) lightness(…) saturation(…))`.
-struct SublimeColor {
+///
+/// Hostile files are bounded: each variable is resolved once (memoized, cycles resolve to nil), so
+/// `var()` chains cannot expand exponentially; variable chains and `color()` nesting are limited to
+/// `maxDepth`; values longer than `maxValueLength` are refused; and the total parsing work across
+/// the whole scheme is capped by `maxSteps`.
+final class SublimeColor {
+    static let maxDepth = 16
+    static let maxValueLength = 4096
+    static let maxSteps = 200_000
+
     let variables: [String: String]
+    private var resolved: [String: ThemeColor?] = [:]
+    private var resolving: Set<String> = []
+    /// Parse steps left (shared by every value of this scheme).
+    fileprivate var budget = SublimeColor.maxSteps
+
+    init(variables: [String: String]) {
+        self.variables = variables
+    }
 
     func parse(_ text: String) -> ThemeColor? {
-        var p = Parser(chars: Array(text), vars: variables, depth: 0)
+        parse(text, depth: 0)
+    }
+
+    fileprivate func parse(_ text: String, depth: Int) -> ThemeColor? {
+        guard text.utf8.count <= Self.maxValueLength, depth <= Self.maxDepth, budget > 0 else { return nil }
+        var p = Parser(chars: Array(text), owner: self, depth: depth)
         let c = p.color()
         p.skipSpace()
         return p.i == p.chars.count ? c : nil
     }
 
+    /// The color of a variable, computed once. Cycles and over-deep chains give nil.
+    fileprivate func variable(_ name: String, depth: Int) -> ThemeColor? {
+        if let hit = resolved[name] { return hit }
+        guard let raw = variables[name], !resolving.contains(name), depth < Self.maxDepth else { return nil }
+        resolving.insert(name)
+        let c = parse(raw, depth: depth + 1)
+        resolving.remove(name)
+        resolved[name] = c
+        return c
+    }
+
     struct Parser {
         let chars: [Character]
-        let vars: [String: String]
+        let owner: SublimeColor
+        /// Variable-chain depth this text was reached at.
         let depth: Int
+        /// `color()` nesting inside this text.
+        var nesting = 0
         var i = 0
 
-        init(chars: [Character], vars: [String: String], depth: Int) {
-            self.chars = chars; self.vars = vars; self.depth = depth
+        init(chars: [Character], owner: SublimeColor, depth: Int) {
+            self.chars = chars; self.owner = owner; self.depth = depth
         }
 
         mutating func skipSpace() { while i < chars.count, chars[i].isWhitespace { i += 1 } }
@@ -110,19 +146,20 @@ struct SublimeColor {
             if i < chars.count, chars[i] == "+" || chars[i] == "-" { signed = true; s.append(chars[i]); i += 1 }
             skipSpace()
             while i < chars.count, chars[i].isNumber || chars[i] == "." { s.append(chars[i]); i += 1 }
-            guard let v = Double(s) else { return nil }
+            guard let v = Double(s), v.isFinite else { return nil }
             if i < chars.count, chars[i] == "%" { i += 1; return (v / 100, true, signed) }
             if i + 2 < chars.count, String(chars[i..<i + 3]) == "deg" { i += 3 }
             return (v, false, signed)
         }
 
-        mutating func args() -> [Double]? {
-            var out: [Double] = []
+        /// Up to four numbers separated by commas, spaces or `/` (CSS 4), then `)`.
+        mutating func args() -> [(value: Double, percent: Bool)]? {
+            var out: [(value: Double, percent: Bool)] = []
             repeat {
                 guard let n = number() else { return nil }
-                out.append(n.value * (n.percent ? 100 : 1))
+                out.append((n.value, n.percent))
                 if out.count > 4 { return nil }
-            } while eat(",") || peekNumber()
+            } while eat(",") || eat("/") || peekNumber()
             return eat(")") ? out : nil
         }
 
@@ -132,7 +169,15 @@ struct SublimeColor {
             return chars[i].isNumber || chars[i] == "." || chars[i] == "-"
         }
 
+        /// An alpha argument: `0.5` or `50%`.
+        static func alpha(_ a: [(value: Double, percent: Bool)]) -> Double {
+            guard a.count > 3 else { return 1 }
+            return min(max(a[3].value, 0), 1)
+        }
+
         mutating func color() -> ThemeColor? {
+            owner.budget -= 1
+            guard owner.budget > 0, nesting <= SublimeColor.maxDepth else { return nil }
             let w = word()
             let lower = w.lowercased()
             if w.hasPrefix("#") { return ThemeColor.parse(w) }
@@ -140,24 +185,30 @@ struct SublimeColor {
             case "var":
                 guard eat("(") else { return nil }
                 let name = word()
-                guard eat(")"), depth < 16, let raw = vars[name] else { return nil }
-                var sub = Parser(chars: Array(raw), vars: vars, depth: depth + 1)
-                return sub.color()
+                guard eat(")") else { return nil }
+                return owner.variable(name, depth: depth)
             case "rgb", "rgba":
                 guard eat("("), let a = args(), a.count >= 3 else { return nil }
-                return ThemeColor(r: a[0] / 255, g: a[1] / 255, b: a[2] / 255, a: a.count > 3 ? a[3] : 1)
+                // `rgb(100%, 50%, 0%)`: a percentage is a fraction of 255.
+                func channel(_ x: (value: Double, percent: Bool)) -> Double { min(max(x.percent ? x.value : x.value / 255, 0), 1) }
+                return ThemeColor(r: channel(a[0]), g: channel(a[1]), b: channel(a[2]), a: Self.alpha(a))
             case "hsl", "hsla":
                 guard eat("("), let a = args(), a.count >= 3 else { return nil }
-                return Self.hsl(a[0], a[1] / 100, a[2] / 100, a.count > 3 ? a[3] : 1)
+                func fraction(_ x: (value: Double, percent: Bool)) -> Double { min(max(x.percent ? x.value : x.value / 100, 0), 1) }
+                return Self.hsl(a[0].value, fraction(a[1]), fraction(a[2]), Self.alpha(a))
             case "color":
+                nesting += 1
+                defer { nesting -= 1 }
                 guard eat("("), var base = color() else { return nil }
                 while !eat(")") {
+                    owner.budget -= 1
+                    guard owner.budget > 0 else { return nil }
                     let mod = word().lowercased()
                     guard !mod.isEmpty, eat("(") else { return nil }
                     switch mod {
                     case "alpha", "a":
                         guard let n = number(), eat(")") else { return nil }
-                        base = base.withAlpha(n.signed ? base.a + n.value : n.value)
+                        base = base.withAlpha(min(max(n.signed ? base.a + n.value : n.value, 0), 1))
                     case "blend", "blenda":
                         guard let other = color(), let n = number(), eat(")") else { return nil }
                         let t: Double = n.value

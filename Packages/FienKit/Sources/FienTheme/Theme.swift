@@ -24,9 +24,11 @@ public struct TokenStyle: Sendable, Hashable {
 
 /// One TextMate-style scope rule from a theme (`tokenColors` entry / tmTheme `settings` item).
 public struct ThemeRule: Sendable, Hashable {
-    /// Scope selectors, already split on commas, trimmed, with exclusions removed and
-    /// descendant selectors reduced to their last component (e.g. `"entity.name.function"`).
-    public var selectors: [String]
+    /// Scope selectors, split on top-level commas and trimmed. Each keeps its descendant elements
+    /// and exclusions (e.g. `"source.python string - string.quoted.docstring"`).
+    public var selectors: [String] { didSet { compiled = selectors.compactMap(ScopeSelector.parse) } }
+    /// `selectors`, parsed.
+    public private(set) var compiled: [ScopeSelector]
     public var foreground: ThemeColor?
     public var background: ThemeColor?
     /// Raw font style (`"bold italic"`, `""` = explicit reset); `nil` when the rule does not set it.
@@ -34,6 +36,7 @@ public struct ThemeRule: Sendable, Hashable {
 
     public init(selectors: [String], foreground: ThemeColor? = nil, background: ThemeColor? = nil, fontStyle: String? = nil) {
         self.selectors = selectors
+        self.compiled = selectors.compactMap(ScopeSelector.parse)
         self.foreground = foreground
         self.background = background
         self.fontStyle = fontStyle
@@ -241,16 +244,35 @@ public struct Theme: Sendable, Identifiable {
 
     /// Style for a tree-sitter highlight capture name (e.g. `"function.method"`), or nil when the
     /// theme has no rule for it (render with `foreground`). Thread-safe and memoized.
+    ///
+    /// Without a language, selectors that name an ancestor scope (`source.python string`) never
+    /// match; pass the language so they apply to it (and only to it).
     public func style(forCapture captureName: String) -> TokenStyle? {
-        if let hit = cache.lookup(captureName) { return hit.style }
-        let style = Theme.resolveCapture(captureName, rules: rules)
-        cache.store(captureName, style)
+        style(forCapture: captureName, languageScope: nil)
+    }
+
+    /// Style for a capture in a language given by its editor language id (`"python"`).
+    public func style(forCapture captureName: String, languageID: String?) -> TokenStyle? {
+        style(forCapture: captureName, languageScope: languageID.flatMap(ScopeMatcher.languageScope(forLanguageID:)))
+    }
+
+    /// Style for a capture under a TextMate root scope (`"source.python"`). Thread-safe and memoized.
+    public func style(forCapture captureName: String, languageScope: String?) -> TokenStyle? {
+        let key = languageScope.map { $0 + "\u{0}" + captureName } ?? captureName
+        if let hit = cache.lookup(key) { return hit.style }
+        let style = Theme.resolveCapture(captureName, languageScope: languageScope, rules: rules)
+        cache.store(key, style)
         return style
     }
 
     /// Style for an explicit TextMate scope (e.g. `"entity.name.function"`). Not cached.
     public func style(forScope scope: String) -> TokenStyle? {
         ScopeMatcher.style(forScope: scope, rules: rules)
+    }
+
+    /// Style for a scope stack, root first (e.g. `["source.python", "string.quoted.double"]`). Not cached.
+    public func style(forScopes stack: [String]) -> TokenStyle? {
+        ScopeMatcher.style(forScopes: stack, rules: rules)
     }
 }
 

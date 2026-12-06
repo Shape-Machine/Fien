@@ -1,34 +1,182 @@
 import Foundation
 
-/// TextMate scope-selector matching.
+/// A compiled TextMate scope selector (one comma-separated alternative of a rule's `scope`).
 ///
-/// A selector component matches a target scope when it is a dot-component prefix of it
-/// (`keyword.control` matches `keyword.control.import`, not `keyword.controlx`). Specificity is the
-/// number of dot components in the selector; the higher wins, and later rules win ties. Each
-/// attribute (foreground, background, font style) is resolved independently, as TextMate does.
-public enum ScopeMatcher {
-    /// Splits a selector list (`"a.b, c d, -e"`) into simple selectors: comma-separated, descendant
-    /// selectors reduced to their last component, exclusions (`-x`) and `|` alternations handled.
-    public static func parseSelectorList(_ scope: String) -> [String] {
-        var result: [String] = []
-        for part in scope.split(whereSeparator: { $0 == "," || $0 == "|" }) {
-            // Drop exclusions: "source.js -comment" → "source.js"
-            var text = String(part)
-            if let dash = text.range(of: " -") { text = String(text[..<dash.lowerBound]) }
-            text = text.replacingOccurrences(of: "(", with: " ").replacingOccurrences(of: ")", with: " ")
-            let components = text.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == ">" || $0 == "\n" })
-                .map(String.init)
-                .filter { !$0.hasPrefix("-") && !$0.isEmpty }
-            if let last = components.last {
-                // Strip left/right anchors like "L:" / "R:" used in some Sublime themes.
-                let cleaned = last.hasPrefix("L:") || last.hasPrefix("R:") || last.hasPrefix("B:") ? String(last.dropFirst(2)) : last
-                if !cleaned.isEmpty { result.append(cleaned) }
+/// Grammar (as in TextMate / vscode-textmate):
+/// - `a, b` and `a | b`: either matches (OR);
+/// - `a b`: descendant: `a` must match an ancestor scope (in order) of whatever `b` matches;
+/// - `-x`: exclusion: the scope stack must not contain anything `x` matches;
+/// - `( … )`: grouping; operands written next to each other (`a -b (c)`) must all match (AND).
+///
+/// An element matches a scope when it is a dot-segment prefix of it (`keyword.control` matches
+/// `keyword.control.import`, not `keyword.controlx`). `L:`/`R:`/`B:` anchors are ignored.
+public indirect enum ScopeSelector: Sendable, Hashable {
+    case path([String])
+    case not(ScopeSelector)
+    case and([ScopeSelector])
+    case or([ScopeSelector])
+
+    /// Deepest parenthesis nesting accepted (hostile theme files).
+    static let maxNesting = 32
+
+    /// Parses one selector; nil when it is empty or malformed.
+    public static func parse(_ text: String) -> ScopeSelector? {
+        var p = Parser(tokens: tokenize(text))
+        guard let s = p.orExpr(depth: 0), p.i == p.tokens.count else { return nil }
+        return s
+    }
+
+    /// Specificity of a match against a scope stack (`stack[0]` is the root, last is the token's own
+    /// scope), or nil when it does not match. Index 0 of the result is the token's own scope, then
+    /// its parent and so on; each value is the number of dot segments of the selector element
+    /// matched at that depth. Compare with `ScopeMatcher.isMoreSpecific`.
+    public func match(_ stack: [String]) -> [Int]? {
+        switch self {
+        case .path(let elements):
+            var score = [Int](repeating: 0, count: stack.count)
+            // Greedy from the leaf: each element at the deepest scope still available, so the
+            // match sits as deep as possible (TextMate's ranking prefers deeper matches).
+            var pos = stack.count - 1
+            for element in elements.reversed() {
+                var found = false
+                while pos >= 0 {
+                    defer { pos -= 1 }
+                    if let n = ScopeMatcher.matchScore(selector: element, scope: stack[pos]) {
+                        score[stack.count - 1 - pos] = n
+                        found = true
+                        break
+                    }
+                }
+                if !found { return nil }
+            }
+            return score
+        case .not(let inner):
+            return inner.match(stack) == nil ? [Int](repeating: 0, count: stack.count) : nil
+        case .and(let parts):
+            var score = [Int](repeating: 0, count: stack.count)
+            for part in parts {
+                guard let s = part.match(stack) else { return nil }
+                for k in score.indices { score[k] = max(score[k], s[k]) }
+            }
+            return score
+        case .or(let parts):
+            var best: [Int]?
+            for part in parts {
+                if let s = part.match(stack), best == nil || ScopeMatcher.isMoreSpecific(s, than: best!) { best = s }
+            }
+            return best
+        }
+    }
+
+    enum Token: Equatable { case ident(String), comma, bar, minus, open, close }
+
+    static func tokenize(_ text: String) -> [Token] {
+        var out: [Token] = []
+        var current = ""
+        func flush() {
+            guard !current.isEmpty else { return }
+            var s = current
+            current = ""
+            for anchor in ["L:", "R:", "B:"] where s.hasPrefix(anchor) { s.removeFirst(2) }
+            if !s.isEmpty { out.append(.ident(s)) }
+        }
+        for c in text {
+            switch c {
+            case ",": flush(); out.append(.comma)
+            case "|": flush(); out.append(.bar)
+            case "(": flush(); out.append(.open)
+            case ")": flush(); out.append(.close)
+            case "-" where current.isEmpty: out.append(.minus)
+            case ">": flush()   // Sublime child combinator: treated as descendant
+            default:
+                if c.isWhitespace { flush() } else { current.append(c) }
             }
         }
+        flush()
+        return out
+    }
+
+    struct Parser {
+        let tokens: [Token]
+        var i = 0
+
+        mutating func orExpr(depth: Int) -> ScopeSelector? {
+            guard depth <= ScopeSelector.maxNesting else { return nil }
+            var parts: [ScopeSelector] = []
+            repeat {
+                guard let a = andExpr(depth: depth) else { return nil }
+                parts.append(a)
+            } while eat(.comma) || eat(.bar)
+            return parts.count == 1 ? parts[0] : .or(parts)
+        }
+
+        mutating func andExpr(depth: Int) -> ScopeSelector? {
+            var parts: [ScopeSelector] = []
+            while i < tokens.count, tokens[i] != .comma, tokens[i] != .bar, tokens[i] != .close {
+                guard let o = operand(depth: depth) else { return nil }
+                parts.append(o)
+            }
+            if parts.isEmpty { return nil }
+            return parts.count == 1 ? parts[0] : .and(parts)
+        }
+
+        mutating func operand(depth: Int) -> ScopeSelector? {
+            guard i < tokens.count, depth <= ScopeSelector.maxNesting else { return nil }
+            switch tokens[i] {
+            case .minus:
+                i += 1
+                return operand(depth: depth + 1).map { .not($0) }
+            case .open:
+                i += 1
+                guard let inner = orExpr(depth: depth + 1), eat(.close) else { return nil }
+                return inner
+            case .ident:
+                var path: [String] = []
+                while i < tokens.count, case .ident(let s) = tokens[i] { path.append(s); i += 1 }
+                return .path(path)
+            default:
+                return nil
+            }
+        }
+
+        mutating func eat(_ t: Token) -> Bool {
+            if i < tokens.count, tokens[i] == t { i += 1; return true }
+            return false
+        }
+    }
+}
+
+/// TextMate scope-selector matching and theme rule resolution.
+///
+/// Rules are matched against a scope *stack* (root first, e.g. `["source.python", "string.quoted"]`).
+/// Ranking follows TextMate: a match on a deeper scope wins; at equal depth the longer (more dot
+/// segments) element wins; then matches on ancestor scopes break the tie, deepest first; later rules
+/// win full ties. Each attribute (foreground, background, font style) is resolved independently.
+public enum ScopeMatcher {
+    /// Splits a rule's scope string into its comma-separated selectors (commas inside parentheses
+    /// stay), trimmed. Selectors that do not parse are dropped.
+    public static func parseSelectorList(_ scope: String) -> [String] {
+        var result: [String] = []
+        var depth = 0
+        var current = ""
+        func flush() {
+            let t = current.trimmingCharacters(in: .whitespacesAndNewlines)
+            current = ""
+            if !t.isEmpty, ScopeSelector.parse(t) != nil { result.append(t) }
+        }
+        for c in scope {
+            switch c {
+            case "(": depth += 1; current.append(c)
+            case ")": depth = max(0, depth - 1); current.append(c)
+            case "," where depth == 0: flush()
+            default: current.append(c)
+            }
+        }
+        flush()
         return result
     }
 
-    /// Specificity of `selector` against `scope`, or nil when it does not match.
+    /// Specificity of one selector *element* against one scope (dot segments of the element), or nil.
     @inline(__always)
     public static func matchScore(selector: String, scope: String) -> Int? {
         if selector == scope { return componentCount(selector) }
@@ -43,33 +191,74 @@ public enum ScopeMatcher {
         s.utf8.reduce(1) { $0 + ($1 == UInt8(ascii: ".") ? 1 : 0) }
     }
 
-    /// Resolves a single TextMate scope against rules. Returns nil when no rule sets anything.
-    public static func style(forScope scope: String, rules: [ThemeRule]) -> TokenStyle? {
-        resolve(scope: scope, rules: rules)?.style
+    /// TextMate ranking of two match scores (see `ScopeSelector.match`): leaf first, then ancestors.
+    public static func isMoreSpecific(_ a: [Int], than b: [Int]) -> Bool {
+        for k in 0..<max(a.count, b.count) {
+            let x = k < a.count ? a[k] : 0, y = k < b.count ? b[k] : 0
+            if x != y { return x > y }
+        }
+        return false
     }
 
-    /// Resolves and also reports the highest specificity that contributed.
+    /// The TextMate root scope for an editor language id (`python` → `source.python`).
+    public static func languageScope(forLanguageID id: String) -> String? {
+        let known: [String: String] = [
+            "swift": "source.swift", "javascript": "source.js", "javascriptreact": "source.js.jsx",
+            "typescript": "source.ts", "typescriptreact": "source.tsx", "python": "source.python",
+            "go": "source.go", "rust": "source.rust", "json": "source.json", "html": "text.html.basic",
+            "xml": "text.xml", "css": "source.css", "scss": "source.css.scss", "less": "source.css.less",
+            "shellscript": "source.shell", "markdown": "text.html.markdown", "yaml": "source.yaml",
+            "toml": "source.toml", "c": "source.c", "cpp": "source.cpp", "objective-c": "source.objc",
+            "makefile": "source.makefile", "dockerfile": "source.dockerfile", "ruby": "source.ruby",
+            "sql": "source.sql", "ini": "source.ini", "diff": "source.diff", "git-commit": "text.git-commit",
+            "java": "source.java", "kotlin": "source.kotlin", "php": "source.php", "lua": "source.lua",
+            "plaintext": "text.plain",
+        ]
+        if let s = known[id] { return s }
+        let trimmed = id.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !trimmed.isEmpty, trimmed.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
+        return "source." + trimmed
+    }
+
+    /// Resolves a single TextMate scope against rules. Returns nil when no rule sets anything.
+    public static func style(forScope scope: String, rules: [ThemeRule]) -> TokenStyle? {
+        resolve(stack: [scope], rules: rules)?.style
+    }
+
+    /// Resolves a scope stack (root first) against rules.
+    public static func style(forScopes stack: [String], rules: [ThemeRule]) -> TokenStyle? {
+        resolve(stack: stack, rules: rules)?.style
+    }
+
     static func resolve(scope: String, rules: [ThemeRule]) -> (style: TokenStyle, score: Int)? {
-        var fg: (Int, Int, ThemeColor)?
-        var bg: (Int, Int, ThemeColor)?
-        var font: (Int, Int, String)?
-        func better(_ a: (Int, Int)?, _ b: (Int, Int)) -> Bool {
+        resolve(stack: [scope], rules: rules)
+    }
+
+    /// Resolves and also reports the highest specificity on the token's own scope that contributed
+    /// (dot segments of the winning element; 0 when only ancestor scopes matched).
+    static func resolve(stack: [String], rules: [ThemeRule]) -> (style: TokenStyle, score: Int)? {
+        guard !stack.isEmpty else { return nil }
+        var fg: ([Int], ThemeColor)?
+        var bg: ([Int], ThemeColor)?
+        var font: ([Int], String)?
+        // Rules are scanned in order, so `>=` lets a later rule win a full tie.
+        func better(_ a: [Int]?, _ b: [Int]) -> Bool {
             guard let a else { return true }
-            return b.0 > a.0 || (b.0 == a.0 && b.1 >= a.1)
+            return !isMoreSpecific(a, than: b)
         }
-        for (index, rule) in rules.enumerated() {
-            var best: Int?
-            for sel in rule.selectors {
-                if let s = matchScore(selector: sel, scope: scope), s > (best ?? -1) { best = s }
+        for rule in rules {
+            var best: [Int]?
+            for sel in rule.compiled {
+                if let s = sel.match(stack), best == nil || isMoreSpecific(s, than: best!) { best = s }
             }
             guard let score = best else { continue }
-            if let c = rule.foreground, better(fg.map { ($0.0, $0.1) }, (score, index)) { fg = (score, index, c) }
-            if let c = rule.background, better(bg.map { ($0.0, $0.1) }, (score, index)) { bg = (score, index, c) }
-            if let f = rule.fontStyle, better(font.map { ($0.0, $0.1) }, (score, index)) { font = (score, index, f) }
+            if let c = rule.foreground, better(fg?.0, score) { fg = (score, c) }
+            if let c = rule.background, better(bg?.0, score) { bg = (score, c) }
+            if let f = rule.fontStyle, better(font?.0, score) { font = (score, f) }
         }
         if fg == nil && bg == nil && font == nil { return nil }
-        var style = TokenStyle(foreground: fg?.2, background: bg?.2)
-        if let f = font?.2 {
+        var style = TokenStyle(foreground: fg?.1, background: bg?.1)
+        if let f = font?.1 {
             let words = f.lowercased().split(separator: " ")
             style.bold = words.contains("bold")
             style.italic = words.contains("italic")
@@ -78,7 +267,7 @@ public enum ScopeMatcher {
         }
         // A rule with only an explicit empty fontStyle resets but sets nothing visible.
         if style == TokenStyle() { return nil }
-        let score = max(fg?.0 ?? 0, bg?.0 ?? 0, font?.0 ?? 0)
+        let score = max(fg?.0.first ?? 0, bg?.0.first ?? 0, font?.0.first ?? 0)
         return (style, score)
     }
 }
@@ -262,17 +451,22 @@ public enum CaptureScopes {
 
 extension Theme {
     /// Two-pass resolution over a capture's candidate scopes: first take the first candidate with a
-    /// *strong* match (rule specificity ≥ min(2, candidate components)); otherwise the first
-    /// candidate with any match. This keeps a generic `variable` rule from shadowing a precise
-    /// `support.variable.property` rule for `property`.
-    static func resolveCapture(_ capture: String, rules: [ThemeRule]) -> TokenStyle? {
+    /// *strong* match (rule specificity on the token's own scope ≥ min(2, candidate components));
+    /// otherwise the first candidate with the best weak match. This keeps a generic `variable` rule from
+    /// shadowing a precise `support.variable.property` rule for `property`.
+    ///
+    /// `languageScope` (e.g. `source.python`) is the root of the scope stack, so language-specific
+    /// selectors (`source.python string`) apply only to that language.
+    static func resolveCapture(_ capture: String, languageScope: String? = nil, rules: [ThemeRule]) -> TokenStyle? {
         let candidates = CaptureScopes.scopes(forCapture: capture)
-        var weak: TokenStyle?
+        var weak: (style: TokenStyle, score: Int)?
         for scope in candidates {
-            guard let (style, score) = ScopeMatcher.resolve(scope: scope, rules: rules) else { continue }
+            let stack = languageScope.map { [$0, scope] } ?? [scope]
+            guard let (style, score) = ScopeMatcher.resolve(stack: stack, rules: rules) else { continue }
             if score >= min(2, ScopeMatcher.componentCount(scope)) { return style }
-            if weak == nil { weak = style }
+            // A candidate matched on its own scope beats one matched only through the language root.
+            if weak == nil || score > weak!.score { weak = (style, score) }
         }
-        return weak
+        return weak?.style
     }
 }

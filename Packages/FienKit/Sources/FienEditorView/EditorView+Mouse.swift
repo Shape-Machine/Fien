@@ -69,7 +69,7 @@ extension EditorView {
         if p.x < gutterWidth {
             let off = offset(at: NSPoint(x: gutterWidth + 1, y: p.y))
             let line = editor.buffer.line(at: off)
-            if p.x >= gutterWidth - 22, editor.display.fold(atHeader: line) != nil || editor.isFoldable(line: line) {
+            if p.x >= gutterWidth - 22, display.fold(atHeader: line) != nil || editor.isFoldable(line: line) {
                 editor.toggleFold(line: line)
                 return
             }

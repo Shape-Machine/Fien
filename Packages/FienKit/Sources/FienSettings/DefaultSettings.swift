@@ -111,6 +111,8 @@ extension Settings {
       "spell_check": true,
       // Base font size of the Markdown preview, in points.
       "markdown_preview_font_size": 15,
+      // Load http(s) images in the Markdown preview. Off by default so untrusted READMEs can't track you.
+      "markdown_preview_remote_images": false,
 
       // ── Terminal ─────────────────────────────────────────────────────────
       // Shell executable for the terminal panel. "" uses $SHELL.

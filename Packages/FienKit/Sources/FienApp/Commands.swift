@@ -103,11 +103,12 @@ enum Commands {
         }
         r.add("close_other_tabs", "Close Other Tabs", "File") { ctx in
             guard let w = ctx.window, let cur = w.workspace.activeDocument else { return }
-            for d in w.workspace.activeGroup.tabs where d.id != cur.id { w.closeTab(d, in: w.workspace.activeGroup) }
+            let g = w.workspace.activeGroup
+            for d in g.tabs where d.id != cur.id { guard w.closeTab(d, in: g) else { break } }  // stop on Cancel
         }
         r.add("close_all_tabs", "Close All Tabs", "File") { ctx in
             guard let w = ctx.window else { return }
-            for g in w.workspace.groups { for d in g.tabs { w.closeTab(d, in: g) } }
+            outer: for g in w.workspace.groups { for d in g.tabs { guard w.closeTab(d, in: g) else { break outer } } }  // stop on Cancel
         }
         r.add("close_window", "Close Window", "File") { _ in NSApp.keyWindow?.performClose(nil) }
         r.add("reopen_closed_tab", "Reopen Closed Tab", "File") { ctx in
@@ -163,8 +164,9 @@ enum Commands {
             guard let w = ctx.window, let i = Int(ctx.args["index"] ?? "") else { return }
             let g = w.workspace.activeGroup
             guard !g.tabs.isEmpty else { return }
+            // User key bindings may pass any index ("0", "-3", "42"): bounds-check, never trap.
             let idx = i == 9 ? g.tabs.count - 1 : i - 1
-            if idx < g.tabs.count { w.workspace.select(g.tabs[idx], in: g); w.focusEditor() }
+            if g.tabs.indices.contains(idx) { w.workspace.select(g.tabs[idx], in: g); w.focusEditor() }
         }
         r.add("next_tab", "Next Tab", "View") { ctx in ctx.window?.workspace.nextTab(1); ctx.window?.focusEditor() }
         r.add("prev_tab", "Previous Tab", "View") { ctx in ctx.window?.workspace.nextTab(-1); ctx.window?.focusEditor() }
@@ -305,7 +307,10 @@ enum Commands {
             ctx.window?.workspace.focusGroup((Int(ctx.args["group"] ?? "1") ?? 1) - 1); ctx.window?.focusEditor()
         }
         r.add("move_to_group", "Move Tab to Group", "View", hidden: true) { ctx in
-            ctx.window?.workspace.moveActiveTab(toGroup: (Int(ctx.args["group"] ?? "1") ?? 1) - 1); ctx.window?.focusEditor()
+            // Bounds-check user-supplied group numbers ("0" would index -1; huge ones would create
+            // that many groups).
+            guard let g = Int(ctx.args["group"] ?? "1"), (1...9).contains(g) else { NSSound.beep(); return }
+            ctx.window?.workspace.moveActiveTab(toGroup: g - 1); ctx.window?.focusEditor()
         }
         r.add("increase_font_size", "Font: Increase Size", "View") { _ in app.settings.update(\.fontSize, min(72, app.settings.settings.fontSize + 1)) }
         r.add("decrease_font_size", "Font: Decrease Size", "View") { _ in app.settings.update(\.fontSize, max(6, app.settings.settings.fontSize - 1)) }

@@ -47,12 +47,77 @@ final class ParserBox: @unchecked Sendable {
 
 @inline(__always) func point(_ p: TextPosition) -> Point { Point(row: p.line, column: p.column) }
 
+struct InjectionSlot: Hashable {
+    let grammar: String
+    let start: Int
+}
+
+/// LRU cache of parsed injection fragments, bounded by entry count and total text bytes.
+struct InjectionCache {
+    struct Entry {
+        let tree: MutableTree
+        let grammar: SyntaxGrammar
+        let text: [UInt8]
+        var lastUse = 0
+    }
+    var maxEntries = 512
+    var maxBytes = 32 << 20
+    private(set) var entries: [Int: Entry] = [:]
+    private(set) var totalBytes = 0
+    private var clock = 0
+
+    mutating func get(_ key: Int) -> Entry? {
+        guard var e = entries[key] else { return nil }
+        clock += 1
+        e.lastUse = clock
+        entries[key] = e
+        return e
+    }
+
+    /// Lookup without touching recency.
+    func peek(_ key: Int) -> Entry? { entries[key] }
+
+    mutating func insert(_ key: Int, _ entry: Entry) {
+        if let old = entries[key] { totalBytes -= old.text.count }
+        clock += 1
+        var e = entry
+        e.lastUse = clock
+        entries[key] = e
+        totalBytes += e.text.count
+        trim()
+    }
+
+    /// Evicts least recently used entries until within both limits (the newest entry is kept
+    /// even if it alone exceeds the byte limit).
+    mutating func trim() {
+        guard entries.count > maxEntries || totalBytes > maxBytes else { return }
+        // Evict down to 3/4 of the limits in one pass so trimming isn't repeated per insert.
+        let targetCount = max(1, maxEntries * 3 / 4), targetBytes = maxBytes * 3 / 4
+        for (key, e) in entries.sorted(by: { $0.value.lastUse < $1.value.lastUse }) {
+            if entries.count <= targetCount && totalBytes <= targetBytes { break }
+            if entries.count == 1 { break }
+            entries[key] = nil
+            totalBytes -= e.text.count
+        }
+    }
+
+    mutating func removeAll() {
+        entries.removeAll()
+        totalBytes = 0
+    }
+}
+
 /// Incremental Tree-sitter parsing and highlighting for one document.
 @MainActor
 public final class SyntaxHighlighter {
     public let grammar: SyntaxGrammar
     private let parserBox = ParserBox()
-    private var tree: MutableTree?
+    private var tree: MutableTree? {
+        didSet { treeVersion &+= 1 }
+    }
+    /// Bumped whenever the tree is replaced or edited in place; keys caches derived from the tree
+    /// (an `ObjectIdentifier` can be reused after deallocation, and in-place edits keep identity).
+    private var treeVersion = 0
     private var buffer: TextBuffer
     private var generation = 0
     private var parsing = false
@@ -63,10 +128,33 @@ public final class SyntaxHighlighter {
     /// Called on the main actor when a (background) parse finished and highlights changed.
     public var onReparse: (() -> Void)?
 
-    private var injectionCache: [Int: (tree: MutableTree, grammar: SyntaxGrammar)] = [:]
+    /// Parsed injection fragments, keyed by a hash of (grammar, content). Bounded LRU.
+    private var injectionCache = InjectionCache()
+    /// Last cache key parsed for an injection slot (grammar + start offset), so an edited
+    /// fragment is reparsed incrementally from its previous tree instead of from scratch.
+    private var injectionSlots: [InjectionSlot: Int] = [:]
+    private var injectionParsers: [String: Parser] = [:]
+    /// Most entries kept in the injection cache.
+    public var injectionCacheMaxEntries: Int {
+        get { injectionCache.maxEntries }
+        set { injectionCache.maxEntries = max(1, newValue); injectionCache.trim() }
+    }
+    /// Most bytes of fragment text kept in the injection cache (trees are proportional to it).
+    public var injectionCacheMaxBytes: Int {
+        get { injectionCache.maxBytes }
+        set { injectionCache.maxBytes = max(1, newValue); injectionCache.trim() }
+    }
+    /// Current injection cache size (test/diagnostic hook).
+    public var injectionCacheUsage: (entries: Int, bytes: Int) { (injectionCache.entries.count, injectionCache.totalBytes) }
+    /// Injection parses performed: from scratch, and incrementally from a previous tree (test hook).
+    public private(set) var injectionFullParses = 0
+    public private(set) var injectionIncrementalParses = 0
     /// Combined injections (`injection.combined`) for the current tree: every fragment of one
     /// language parsed together as a single document, e.g. the HTML between template tags.
-    private var combinedCache: (tree: ObjectIdentifier, trees: [(tree: MutableTree, grammar: SyntaxGrammar)])?
+    private var combinedCache: (version: Int, trees: [(tree: MutableTree, grammar: SyntaxGrammar)])?
+    /// Last combined trees by grammar name, edited along with the document, so the next combined
+    /// parse is incremental instead of reparsing every fragment on each keystroke.
+    private var previousCombined: [String: MutableTree] = [:]
 
     public init?(grammarName: String, buffer: TextBuffer) {
         guard let g = GrammarRegistry.grammar(named: grammarName) else { return nil }
@@ -93,6 +181,8 @@ public final class SyntaxHighlighter {
         buffer = newBuffer
         tree = nil
         injectionCache.removeAll()
+        injectionSlots.removeAll()
+        previousCombined.removeAll()
         combinedCache = nil
         reparse(full: true)
     }
@@ -106,6 +196,18 @@ public final class SyntaxHighlighter {
                                     startPoint: point(e.start), oldEndPoint: point(e.oldEnd), newEndPoint: point(e.newEnd)))
             }
         }
+        // The tree was edited in place: anything derived from it is stale even if it isn't replaced.
+        treeVersion &+= 1
+        if let c = combinedCache {
+            for (t, g) in c.trees { previousCombined[g.name] = t }
+        }
+        for t in previousCombined.values {
+            for e in edits {
+                t.edit(InputEdit(startByte: e.startByte, oldEndByte: e.oldEndByte, newEndByte: e.newEndByte,
+                                 startPoint: point(e.start), oldEndPoint: point(e.oldEnd), newEndPoint: point(e.newEnd)))
+            }
+        }
+        combinedCache = nil
         reparse(full: false)
     }
 
@@ -113,11 +215,13 @@ public final class SyntaxHighlighter {
         let snapshot = buffer
         generation += 1
         let gen = generation
+        // The parser isn't thread-safe: while a background parse runs, even a small buffer
+        // waits for it (the completion reparses with the latest text).
+        if parsing { pendingReparse = true; return }
         if snapshot.length <= syncParseLimit {
             tree = parserBox.parser.parse(tree: full ? nil : tree, encoding: TSInputEncodingUTF8, readBlock: SyntaxHighlighter.readBlock(snapshot))
             return
         }
-        if parsing { pendingReparse = true; return }
         parsing = true
         let old = (full ? nil : tree?.copy()).map { TreeBox($0.mutableCopy()!) }
         let pbox = parserBox
@@ -155,11 +259,7 @@ public final class SyntaxHighlighter {
         let cursor = query.execute(in: tree)
         let lo = max(0, range.lowerBound - base), hi = max(lo, range.upperBound - base)
         cursor.setByteRange(range: UInt32(lo)..<UInt32(hi))
-        let context = Predicate.Context(textProvider: { _, pr in
-            let s = buffer.offset(of: TextPosition(line: Int(pr.lowerBound.row), column: Int(pr.lowerBound.column)))
-            let e = buffer.offset(of: TextPosition(line: Int(pr.upperBound.row), column: Int(pr.upperBound.column)))
-            return buffer.string(in: s..<max(s, e))
-        })
+        let context = SyntaxHighlighter.predicateContext(buffer)
         // Best capture per exact node range.
         var best: [Range<Int>: (pattern: Int, order: Int, name: String)] = [:]
         var order = 0
@@ -187,18 +287,28 @@ public final class SyntaxHighlighter {
         return spans
     }
 
+    /// Text provider for query predicates (`#eq?`, `#any-of?`, `#match?`...) over `buffer`.
+    nonisolated static func predicateContext(_ buffer: TextBuffer) -> SwiftTreeSitter.Predicate.Context {
+        SwiftTreeSitter.Predicate.Context(textProvider: { _, pr in
+            let s = buffer.offset(of: TextPosition(line: Int(pr.lowerBound.row), column: Int(pr.lowerBound.column)))
+            let e = buffer.offset(of: TextPosition(line: Int(pr.upperBound.row), column: Int(pr.upperBound.column)))
+            return buffer.string(in: s..<max(s, e))
+        })
+    }
+
     private func injectedHighlights(in range: Range<Int>, tree: MutableTree) -> [HighlightSpan] {
         guard let inj = grammar.injections else { return [] }
         let cursor = inj.execute(in: tree)
         cursor.setByteRange(range: UInt32(range.lowerBound)..<UInt32(range.upperBound))
+        let context = SyntaxHighlighter.predicateContext(buffer)
         var result: [HighlightSpan] = []
-        var used = Set<Int>()
         for (sub, g) in combinedInjections(tree: tree) {
             guard let q = g.highlights else { continue }
             result += collect(query: q, tree: sub, buffer: buffer, range: range, base: 0, laterWins: g.laterPatternsWin)
         }
         while let match = cursor.next() {
             if match.metadata["injection.combined"] != nil { continue }   // handled above
+            if !match.predicates.isEmpty && !match.allowed(in: context) { continue }
             var langName: String? = match.metadata["injection.language"]
             var content: Node?
             for cap in match.captures {
@@ -217,45 +327,88 @@ public final class SyntaxHighlighter {
             let br = node.byteRange
             let r = Int(br.lowerBound)..<Int(br.upperBound)
             guard !r.isEmpty, r.count < 2 << 20 else { continue }
+            // A match can capture content outside the requested range: skip what doesn't overlap
+            // before copying, hashing or parsing it. An empty local range must be skipped too —
+            // an empty byte range on the query cursor means "everything".
+            let lo = max(range.lowerBound, r.lowerBound), hi = min(range.upperBound, r.upperBound)
+            guard lo < hi else { continue }
             let text = buffer.bytes(in: r)
             var h = Hasher()
             h.combine(gname)
             h.combine(text)
             let key = h.finalize()
-            used.insert(key)
+            let slot = InjectionSlot(grammar: gname, start: r.lowerBound)
             let sub: MutableTree
-            if let c = injectionCache[key] { sub = c.tree } else {
-                let p = Parser()
-                guard (try? p.setLanguage(g.language)) != nil else { continue }
-                let local = TextBuffer(bytes: text)
-                guard let t = p.parse(tree: nil as MutableTree?, encoding: TSInputEncodingUTF8, readBlock: SyntaxHighlighter.readBlock(local)) else { continue }
+            if let c = injectionCache.get(key) { sub = c.tree } else {
+                guard let t = parseInjection(text: text, grammar: g, gname: gname, previous: injectionSlots[slot].flatMap { injectionCache.peek($0) }) else { continue }
                 sub = t
-                injectionCache[key] = (t, g)
+                injectionCache.insert(key, InjectionCache.Entry(tree: t, grammar: g, text: text))
             }
+            injectionSlots[slot] = key
             let localBuffer = TextBuffer(bytes: text)
-            var spans = collect(query: q, tree: sub, buffer: localBuffer, range: max(range.lowerBound, r.lowerBound)..<min(range.upperBound, r.upperBound), base: r.lowerBound, laterWins: g.laterPatternsWin)
+            var spans = collect(query: q, tree: sub, buffer: localBuffer, range: lo..<hi, base: r.lowerBound, laterWins: g.laterPatternsWin)
             // Nested injection: markdown blocks inject markdown_inline per paragraph.
             if g.injections != nil && gname != grammar.name {
                 spans += SyntaxHighlighter.nestedInjections(g: g, tree: sub, buffer: localBuffer, base: r.lowerBound)
             }
             result += spans
         }
-        if injectionCache.count > 2000 {
-            injectionCache = injectionCache.filter { used.contains($0.key) }
+        if injectionSlots.count > injectionCache.maxEntries * 4 {
+            injectionSlots = injectionSlots.filter { injectionCache.peek($0.value) != nil }
         }
         return result
     }
 
+    /// Parses an injection fragment, incrementally from `previous` (the tree last parsed at the
+    /// same place) when there is one: the difference is described as a single edit (common
+    /// prefix/suffix), so typing inside a large embedded block doesn't reparse it from scratch.
+    private func parseInjection(text: [UInt8], grammar g: SyntaxGrammar, gname: String, previous: InjectionCache.Entry?) -> MutableTree? {
+        let p: Parser
+        if let existing = injectionParsers[gname] { p = existing } else {
+            p = Parser()
+            guard (try? p.setLanguage(g.language)) != nil else { return nil }
+            injectionParsers[gname] = p
+        }
+        let local = TextBuffer(bytes: text)
+        if let prev = previous, prev.grammar.name == g.name, let old = prev.tree.copy()?.mutableCopy() {
+            let a = prev.text, b = text
+            var pre = 0
+            let maxPre = min(a.count, b.count)
+            while pre < maxPre && a[pre] == b[pre] { pre += 1 }
+            var suf = 0
+            while suf < maxPre - pre && a[a.count - 1 - suf] == b[b.count - 1 - suf] { suf += 1 }
+            let oldEnd = a.count - suf, newEnd = b.count - suf
+            old.edit(InputEdit(startByte: pre, oldEndByte: oldEnd, newEndByte: newEnd,
+                               startPoint: SyntaxHighlighter.localPoint(at: pre, in: b),
+                               oldEndPoint: SyntaxHighlighter.localPoint(at: oldEnd, in: a),
+                               newEndPoint: SyntaxHighlighter.localPoint(at: newEnd, in: b)))
+            if let t = p.parse(tree: old, encoding: TSInputEncodingUTF8, readBlock: SyntaxHighlighter.readBlock(local)) {
+                injectionIncrementalParses += 1
+                return t
+            }
+        }
+        injectionFullParses += 1
+        return p.parse(tree: nil as MutableTree?, encoding: TSInputEncodingUTF8, readBlock: SyntaxHighlighter.readBlock(local))
+    }
+
+    /// Tree-sitter point (row, byte column) of byte `offset` in `text`.
+    nonisolated static func localPoint(at offset: Int, in text: [UInt8]) -> Point {
+        var row = 0, lineStart = 0
+        for i in 0..<min(offset, text.count) where text[i] == 10 { row += 1; lineStart = i + 1 }
+        return Point(row: row, column: offset - lineStart)
+    }
+
     /// Parses each combined injection language once per tree, over all of its fragments.
     private func combinedInjections(tree: MutableTree) -> [(tree: MutableTree, grammar: SyntaxGrammar)] {
-        let id = ObjectIdentifier(tree)
-        if let c = combinedCache, c.tree == id { return c.trees }
+        if let c = combinedCache, c.version == treeVersion { return c.trees }
         var ranges: [String: [SwiftTreeSitter.TSRange]] = [:]
         if let inj = grammar.injections {
             let cursor = inj.execute(in: tree)
+            let context = SyntaxHighlighter.predicateContext(buffer)
             while let match = cursor.next() {
                 guard match.metadata["injection.combined"] != nil, let lang = match.metadata["injection.language"],
                       let gname = GrammarRegistry.grammarName(forInjection: lang) else { continue }
+                if !match.predicates.isEmpty && !match.allowed(in: context) { continue }
                 for cap in match.captures where cap.name == "injection.content" {
                     let n = cap.node
                     guard n.byteRange.count > 0 else { continue }
@@ -273,11 +426,12 @@ public final class SyntaxHighlighter {
             for r in rs.sorted(by: { $0.bytes.lowerBound < $1.bytes.lowerBound })
             where sorted.last.map({ r.bytes.lowerBound >= $0.bytes.upperBound }) ?? true { sorted.append(r) }
             p.includedRanges = sorted
-            if let t = p.parse(tree: nil as MutableTree?, encoding: TSInputEncodingUTF8, readBlock: SyntaxHighlighter.readBlock(buffer)) {
+            if let t = p.parse(tree: previousCombined[g.name], encoding: TSInputEncodingUTF8, readBlock: SyntaxHighlighter.readBlock(buffer)) {
                 out.append((t, g))
             }
         }
-        combinedCache = (id, out)
+        previousCombined.removeAll()
+        combinedCache = (treeVersion, out)
         return out
     }
 

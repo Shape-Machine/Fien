@@ -69,11 +69,15 @@ public struct LoadOptions: Sendable {
 extension TextBuffer {
     /// Loads a file, detecting encoding and line endings.
     public static func load(contentsOf url: URL, options: LoadOptions = LoadOptions()) throws -> LoadedText {
-        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-        let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
+        // Resolve symlinks first: `attributesOfItem` doesn't follow a final symlink, so it would
+        // report the link's own tiny size and a huge file behind it would be read fully into memory.
+        let resolved = url.resolvingSymlinksInPath()
+        let attrs = try FileManager.default.attributesOfItem(atPath: resolved.path)
+        var size = (attrs[.size] as? NSNumber)?.intValue ?? 0
 
         if size >= options.mapThreshold && (options.forcedEncoding == nil || options.forcedEncoding == .utf8) {
-            let storage = try ByteStorage.map(fileAt: url)
+            let storage = try ByteStorage.map(fileAt: resolved)
+            size = storage?.capacity ?? 0   // the file may have changed since `stat`
             let headLen = min(size, 64 * 1024)
             let head = storage.map { Array(UnsafeRawBufferPointer(start: $0.pointer(at: 0), count: headLen)) } ?? []
             let enc = options.forcedEncoding ?? detectEncoding(head, isPrefix: true)
@@ -87,8 +91,29 @@ extension TextBuffer {
             // Non-UTF-8 huge file: fall through and transcode in memory.
         }
 
-        let data = try Data(contentsOf: url, options: size > (8 << 20) ? .alwaysMapped : [])
+        let data = try Data(contentsOf: resolved, options: size > (8 << 20) ? .alwaysMapped : [])
         return decode(data: data, forcedEncoding: options.forcedEncoding, fileSize: size)
+    }
+
+    /// For a memory-mapped buffer (`LoadedText.isMapped`): call when the file changed on disk,
+    /// before reading the buffer again. If the file was truncated below the mapping, the pages
+    /// past its new end are replaced with zeros so reading them can't crash (SIGBUS); returns true
+    /// and the document should be treated as changed on disk (reload). Mapped storages also do
+    /// this by themselves as soon as their file changes; this closes the remaining window.
+    @discardableResult
+    public func guardMappedStorageAgainstTruncation() -> Bool {
+        var seen = Set<ObjectIdentifier>()
+        var truncated = false
+        var stack: [Node] = root.map { [$0] } ?? []
+        while let n = stack.popLast() {
+            let storage = n.piece.storage
+            if storage.isMemoryMapped, seen.insert(ObjectIdentifier(storage)).inserted {
+                if storage.guardAgainstTruncation() { truncated = true }
+            }
+            if let l = n.left { stack.append(l) }
+            if let r = n.right { stack.append(r) }
+        }
+        return truncated
     }
 
     public static func decode(data: Data, forcedEncoding: TextEncoding? = nil, fileSize: Int? = nil) -> LoadedText {
@@ -102,11 +127,9 @@ extension TextBuffer {
             utf8 = bytes.starts(with: [0xEF, 0xBB, 0xBF]) ? Array(bytes.dropFirst(3)) : bytes
         case .utf16LE, .utf16BE:
             let body = (bytes.starts(with: [0xFF, 0xFE]) || bytes.starts(with: [0xFE, 0xFF])) ? Array(bytes.dropFirst(2)) : bytes
-            let s = String(data: Data(body), encoding: enc == .utf16LE ? .utf16LittleEndian : .utf16BigEndian) ?? ""
-            utf8 = Array(s.utf8)
+            utf8 = decodeUTF16Leniently(body, littleEndian: enc == .utf16LE)
         case .windowsLatin1:
-            let s = String(data: data, encoding: .windowsCP1252) ?? String(decoding: bytes, as: UTF8.self)
-            utf8 = Array(s.utf8)
+            utf8 = decodeCP1252(bytes)
         }
         let probe = Array(utf8.prefix(64 * 1024))
         let ending = detectLineEnding(probe)
@@ -115,6 +138,61 @@ extension TextBuffer {
         }
         return LoadedText(buffer: TextBuffer(bytes: utf8), encoding: enc, lineEnding: ending,
                           isMapped: false, fileSize: fileSize ?? bytes.count, looksBinary: looksBinary(probe))
+    }
+
+    /// Decodes UTF-16 without ever failing: unpaired surrogates become U+FFFD, and a trailing
+    /// odd byte (truncated code unit) is kept as U+FFFD instead of being dropped.
+    static func decodeUTF16Leniently(_ body: [UInt8], littleEndian: Bool) -> [UInt8] {
+        let pairs = body.count / 2
+        var units = [UInt16]()
+        units.reserveCapacity(pairs)
+        for i in 0..<pairs {
+            let a = UInt16(body[2 * i]), b = UInt16(body[2 * i + 1])
+            units.append(littleEndian ? (a | b << 8) : (a << 8 | b))
+        }
+        var s = String(decoding: units, as: UTF16.self)
+        if body.count % 2 == 1 { s.append("\u{FFFD}") }
+        return Array(s.utf8)
+    }
+
+    /// Windows-1252 code points for bytes 0x80...0x9F. Bytes undefined in CP1252 (0x81, 0x8D,
+    /// 0x8F, 0x90, 0x9D) map to the identical C1 code point, as Latin-1 does, so they round-trip.
+    static let cp1252High: [UInt32] = [
+        0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+        0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+        0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+        0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
+    ]
+
+    static let cp1252Reverse: [UInt32: UInt8] = {
+        var m: [UInt32: UInt8] = [:]
+        for (i, cp) in cp1252High.enumerated() { m[cp] = UInt8(0x80 + i) }
+        return m
+    }()
+
+    /// Decodes Windows-1252 byte-wise; never fails.
+    static func decodeCP1252(_ bytes: [UInt8]) -> [UInt8] {
+        var out = [UInt8]()
+        out.reserveCapacity(bytes.count + bytes.count / 8)
+        for c in bytes {
+            if c < 0x80 { out.append(c); continue }
+            let cp = (0x80...0x9F).contains(c) ? cp1252High[Int(c) - 0x80] : UInt32(c)
+            out.append(contentsOf: Character(Unicode.Scalar(cp)!).utf8)
+        }
+        return out
+    }
+
+    /// Encodes to Windows-1252 (inverse of `decodeCP1252`); nil if a scalar has no CP1252 byte.
+    static func encodeCP1252(_ s: String) -> [UInt8]? {
+        var out = [UInt8]()
+        out.reserveCapacity(s.utf8.count)
+        for u in s.unicodeScalars {
+            let v = u.value
+            if v < 0x80 || (0xA0...0xFF).contains(v) { out.append(UInt8(v)); continue }
+            guard let b = cp1252Reverse[v] else { return nil }
+            out.append(b)
+        }
+        return out
     }
 
     static func detectEncoding(_ b: [UInt8], isPrefix: Bool) -> TextEncoding {
@@ -298,7 +376,7 @@ extension TextBuffer {
                 switch encoding {
                 case .utf16LE: data = s.data(using: .utf16LittleEndian).map { Data([0xFF, 0xFE]) + $0 }
                 case .utf16BE: data = s.data(using: .utf16BigEndian).map { Data([0xFE, 0xFF]) + $0 }
-                default: data = s.data(using: .windowsCP1252, allowLossyConversion: false)
+                default: data = Self.encodeCP1252(s).map { Data($0) }
                 }
                 guard let data else { throw BufferError.encoding("The text cannot be represented in \(encoding.displayName).") }
                 try handle.write(contentsOf: data)

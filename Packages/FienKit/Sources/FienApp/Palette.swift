@@ -80,10 +80,17 @@ final class PaletteModel {
     private var workspaceSymbolTask: Task<Void, Never>?
     weak var controller: WorkspaceWindowController?
     var focusSerial = 0
+    /// Bumped on every refilter; async results tagged with an older generation are dropped so a
+    /// slow search for an earlier query can't replace the current list.
+    private(set) var queryGeneration = 0
+    /// Bumped every time the palette opens (async loads for a previous session are dropped).
+    private(set) var openSerial = 0
 
     func open(_ m: PaletteMode, controller c: WorkspaceWindowController) {
         controller = c
         mode = m
+        openSerial += 1
+        workspaceSymbolTask?.cancel()
         onDismiss = nil
         catalogItems = []
         catalogQuery = ""
@@ -114,11 +121,12 @@ final class PaletteModel {
         catalogItems = []
         guard q.count >= 2 else { return }
         let app = c.app
+        let serial = openSerial
         catalogTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
             let entries = await app.themeStore.quickSearch(q)
-            guard !Task.isCancelled, let self, case .themes = self.mode else { return }
+            guard !Task.isCancelled, let self, case .themes = self.mode, self.openSerial == serial, self.catalogQuery == q else { return }
             let installed = Set(app.themes.availableThemeNames)
             var items: [PaletteItem] = []
             for e in entries where !app.themeStore.isInstalled(e.id) {
@@ -126,7 +134,9 @@ final class PaletteModel {
                     var item = PaletteItem(title: v.label, subtitle: "\(e.displayName) · Open VSX", detail: ThemeStoreFormat.count(e.downloads)) {
                         Task {
                             guard (try? await app.themeStore.install(e)) != nil else { return }
-                            let name = app.themes.theme(named: v.label) != nil ? v.label : (app.themeStore.installed.first { $0.id == e.id }?.variants.first?.label ?? v.label)
+                            // Installed names may carry a disambiguating suffix ("Dracula (publisher)").
+                            let names = app.themes.themeNames(inPackage: e.id)
+                            let name = names.first { $0 == v.label } ?? names.first { $0.hasPrefix(v.label + " (") } ?? names.first ?? v.label
                             Self.applyTheme(name, app: app)
                         }
                     }
@@ -173,7 +183,7 @@ final class PaletteModel {
                 guard seen.insert(key).inserted else { continue }
                 let rel = d.url.map { ws.displayPath(for: $0) } ?? d.displayName
                 out.append(PaletteItem(title: rel, subtitle: "open") { [weak c] in
-                    guard let c else { return }
+                    guard let c, let d = c.liveDocument(for: d) else { return }
                     c.workspace.select(d, in: c.workspace.activeGroup)
                     if !c.workspace.activeGroup.tabs.contains(where: { $0.id == d.id }) { c.workspace.activeGroup.tabs.append(d) }
                     c.activeEditorChanged()
@@ -274,6 +284,8 @@ final class PaletteModel {
     }
 
     func refilter() {
+        queryGeneration &+= 1
+        let generation = queryGeneration
         let (m, q) = effectiveMode()
         switch m {
         case .line:
@@ -304,7 +316,7 @@ final class PaletteModel {
                 try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled, let self, let c else { return }
                 let syms = await c.workspace.lsp.workspaceSymbols(query: query)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, self.isCurrent(generation) else { return }
                 let items = syms.prefix(500).map { s in
                     PaletteItem(title: s.name, subtitle: s.containerName ?? "", detail: s.uri.flatMap { URL(string: $0)?.lastPathComponent } ?? "") { [weak c] in
                         guard let c, let uri = s.uri else { return }
@@ -378,9 +390,13 @@ final class PaletteModel {
         if selected == old { highlightCurrent() }
     }
 
+    /// True when no newer query has been filtered since `generation` was taken.
+    func isCurrent(_ generation: Int) -> Bool { generation == queryGeneration }
+
     private func loadSymbolsIfNeeded() {
         guard let c = controller, let d = c.workspace.activeDocument, symbolDoc != d.id else { return }
         symbolDoc = d.id
+        let serial = openSerial
         symbolItems = (d.highlighter?.symbols() ?? []).map { s in
             PaletteItem(title: s.name, subtitle: s.kind.rawValue, detail: "\(d.editor.buffer.line(at: s.range.lowerBound) + 1)") { [weak c] in
                 c?.recordJump()
@@ -389,7 +405,8 @@ final class PaletteModel {
         }
         // Prefer language-server symbols when available (more complete), replacing the syntax ones.
         Task { [weak self, weak c] in
-            guard let c, let syms = await c.workspace.lsp.documentSymbols(d), !syms.isEmpty, let self else { return }
+            guard let c, let syms = await c.workspace.lsp.documentSymbols(d), !syms.isEmpty, let self,
+                  self.openSerial == serial, self.symbolDoc == d.id else { return }
             let enc = c.workspace.lsp.encoding(for: d)
             self.symbolItems = syms.flatMap(\.flattened).map { s in
                 let off = LSPCoordinator.offset(s.selectionRange.start, in: d.editor.buffer, encoding: enc)

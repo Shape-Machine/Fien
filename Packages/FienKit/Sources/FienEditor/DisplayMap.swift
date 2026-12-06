@@ -25,6 +25,8 @@ public final class DisplayMap {
 
     private var rowCounts: [Int32] = []   // only when wrapping
     private var tree: [Int] = []           // Fenwick over effective rows per line
+    /// Set while a batch of edits deferred rebuilding `tree` (see `applyEdit(deferTreeRebuild:)`).
+    private var treeDirty = false
     private var lineCount: Int = 1
     private struct WrapKey: Hashable {
         let hash: Int
@@ -80,6 +82,7 @@ public final class DisplayMap {
     }
 
     private func rebuildTree() {
+        treeDirty = false
         let n = lineCount
         tree = [Int](repeating: 0, count: n + 1)
         for i in 0..<n { tree[i + 1] = Int(rowCounts[i]) }
@@ -146,8 +149,46 @@ public final class DisplayMap {
 
     // MARK: Updates
 
-    /// Updates after an edit replaced old lines `oldLines` with new lines `newLines` (inclusive line indices of the edited span).
+    /// Updates after an edit replaced old lines `oldStartLine...oldEndLine` with new lines
+    /// `oldStartLine...newEndLine` (inclusive line indices of the edited span).
+    /// For a batch of edits use `apply(_:)`, which invalidates per edit rather than over their hull.
     public func applyEdit(buffer: TextBuffer, oldStartLine: Int, oldEndLine: Int, newEndLine: Int) {
+        _ = applyEdit(buffer: buffer, oldStartLine: oldStartLine, oldEndLine: oldEndLine, newEndLine: newEndLine,
+                      lineOffset: 0, newLineCount: buffer.lineCount, deferTreeRebuild: false, foldsOnly: false)
+    }
+
+    /// Updates after a batch of edits, one edit at a time: only folds touching an edit are dropped
+    /// and only the lines each edit touched are re-wrapped (typing with carets far apart used to
+    /// drop every fold between them and re-wrap every line in between).
+    public func apply(_ change: EditorChange) {
+        let edits = change.changes
+        guard !edits.isEmpty else { return }
+        let final = change.newBuffer
+        // Edits are in application order (bottom-up). After edit i, the lines it produced appear in
+        // the final buffer shifted by the line deltas of the edits applied after it (all above it).
+        var shifts = [Int](repeating: 0, count: edits.count)
+        var acc = 0
+        for i in stride(from: edits.count - 1, through: 0, by: -1) {
+            shifts[i] = acc
+            acc += edits[i].newEnd.line - edits[i].oldEnd.line
+        }
+        var count = change.oldBuffer.lineCount
+        var foldsOnly = false
+        for (i, c) in edits.enumerated() {
+            count += c.newEnd.line - c.oldEnd.line
+            let ok = applyEdit(buffer: final, oldStartLine: c.start.line, oldEndLine: c.oldEnd.line, newEndLine: c.newEnd.line,
+                               lineOffset: shifts[i], newLineCount: count, deferTreeRebuild: true, foldsOnly: foldsOnly)
+            // A full rebuild (defensive path) already laid out the final buffer: just shift folds.
+            if !ok { foldsOnly = true }
+        }
+        finishEdits()
+        lineCount = final.lineCount
+    }
+
+    /// One edit of a batch. Lines `oldStartLine...newEndLine` (coordinates right after this edit)
+    /// are read from `buffer` at `line + lineOffset`. Returns false if it fell back to a full rebuild.
+    private func applyEdit(buffer: TextBuffer, oldStartLine: Int, oldEndLine: Int, newEndLine: Int,
+                           lineOffset: Int, newLineCount: Int, deferTreeRebuild: Bool, foldsOnly: Bool) -> Bool {
         let delta = newEndLine - oldEndLine
         // Shift or drop folds.
         var newFolds: [Fold] = []
@@ -167,23 +208,25 @@ public final class DisplayMap {
         let keptFolds = newFolds.filter { $0.end > $0.header }
         let foldsChanged = keptFolds != oldFolds
         if foldsChanged { folds = keptFolds }
+        if foldsOnly { return true }
         let oldLineCount = lineCount
-        lineCount = buffer.lineCount
-        guard let w = wrapWidth else { return }
+        lineCount = newLineCount
+        guard let w = wrapWidth else { return true }
         if lineCount > DisplayMap.maxWrapLines {
             wrapWidth = nil
             rowCounts = []
             tree = []
-            return
+            treeDirty = false
+            return true
         }
         var replacement: [Int32] = []
-        buffer.forEachLine(oldStartLine..<(newEndLine + 1)) { _, _, bytes in
+        buffer.forEachLine((oldStartLine + lineOffset)..<(newEndLine + 1 + lineOffset)) { _, _, bytes in
             replacement.append(Int32(cachedBreaks(bytes, width: w).starts.count))
             return true
         }
         let hi = min(rowCounts.count, oldEndLine + 1)
-        guard oldStartLine <= hi else { rebuild(buffer); return }
-        if delta == 0 && !foldsChanged && lineCount == oldLineCount && hi - oldStartLine == replacement.count {
+        guard oldStartLine <= hi, replacement.count == newEndLine - oldStartLine + 1 else { rebuild(buffer); return false }
+        if !treeDirty && delta == 0 && !foldsChanged && lineCount == oldLineCount && hi - oldStartLine == replacement.count {
             // Same lines, same folds: patch the Fenwick tree for the edited lines only.
             for (k, newCount) in replacement.enumerated() {
                 let line = oldStartLine + k
@@ -192,15 +235,21 @@ public final class DisplayMap {
                 rowCounts[line] = newCount
                 if !isHidden(line) { fenwickAdd(line, Int(newCount) - Int(old)) }
             }
-            return
+            return true
         }
         rowCounts.replaceSubrange(oldStartLine..<hi, with: replacement)
         if rowCounts.count != lineCount {
             // Defensive: recompute fully if bookkeeping diverged.
             rebuild(buffer)
-            return
+            return false
         }
-        rebuildTree()
+        if deferTreeRebuild { treeDirty = true } else { rebuildTree() }
+        return true
+    }
+
+    private func finishEdits() {
+        if treeDirty && wrapWidth != nil { rebuildTree() }
+        treeDirty = false
     }
 
     // MARK: Queries

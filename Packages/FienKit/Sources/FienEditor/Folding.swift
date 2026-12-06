@@ -52,31 +52,73 @@ extension Editor {
         return language.dedentStart.filter { $0.contains("end") || $0.contains("/") || $0.hasSuffix("}") }.map { Array($0.utf8) }
     }
 
-    /// The name of the `{% name … %}` tag a line starts with, when the language has such tags.
-    private func blockTagName(_ bytes: [UInt8]) -> String? {
-        guard language.templateTags.contains(where: { $0.0.hasPrefix("{%") }) else { return nil }
-        var t = bytes.drop { $0 == 32 || $0 == 9 }
-        guard t.starts(with: [123, 37]) else { return nil }   // {%
-        t = t.dropFirst(2)
-        if t.first == 45 || t.first == 126 { t = t.dropFirst() }  // - or ~
-        t = t.drop { $0 == 32 }
-        let word = t.prefix { ($0 >= 97 && $0 <= 122) || ($0 >= 65 && $0 <= 90) || $0 == 95 }
-        return word.isEmpty ? nil : String(decoding: word, as: UTF8.self)
+    /// `{% tag %}` names that never take an `{% endtag %}`: they must not open a fold (scanning
+    /// for `endinclude` would walk thousands of lines for nothing). Intermediate tags (`else`,
+    /// `elif`, `empty`, `when`...) are listed too: they continue a block rather than open one.
+    static let nonBlockTemplateTags: Set<String> = [
+        "include", "include_relative", "load", "extends", "url", "csrf_token", "static", "import",
+        "from", "cycle", "resetcycle", "now", "trans", "translate", "firstof", "render", "assign",
+        "echo", "layout", "section", "sections", "increment", "decrement", "break", "continue",
+        "else", "elif", "elsif", "elseif", "empty", "when", "do", "use", "flush", "debug", "lorem",
+        "widthratio", "templatetag", "regroup", "querystring", "liquid", "content_for", "deprecated",
+    ]
+
+    /// Every `{% name … %}` tag on a line, in order: (name, starts the line, block-relevant).
+    /// Not block-relevant: tags in `nonBlockTemplateTags` and the assignment form of `set`
+    /// (`{% set x = 1 %}`; the capturing `{% set x %}…{% endset %}` is a block).
+    private func templateTags(_ bytes: [UInt8]) -> [(name: String, atStart: Bool, block: Bool)] {
+        guard language.templateTags.contains(where: { $0.0.hasPrefix("{%") }) else { return [] }
+        var out: [(name: String, atStart: Bool, block: Bool)] = []
+        let n = bytes.count
+        let firstNonWS = bytes.firstIndex { $0 != 32 && $0 != 9 } ?? n
+        var i = 0
+        while i + 1 < n {
+            guard bytes[i] == 123, bytes[i + 1] == 37 else { i += 1; continue }   // {%
+            let tagStart = i
+            var j = i + 2
+            if j < n, bytes[j] == 45 || bytes[j] == 126 { j += 1 }               // - or ~
+            while j < n, bytes[j] == 32 || bytes[j] == 9 { j += 1 }
+            let w0 = j
+            while j < n, (bytes[j] >= 97 && bytes[j] <= 122) || (bytes[j] >= 65 && bytes[j] <= 90) || bytes[j] == 95 { j += 1 }
+            // Find the closing `%}` (or the line end).
+            var k = j
+            while k + 1 < n, !(bytes[k] == 37 && bytes[k + 1] == 125) { k += 1 }
+            if j > w0 {
+                let name = String(decoding: bytes[w0..<j], as: UTF8.self)
+                var block = !Editor.nonBlockTemplateTags.contains(name)
+                if name == "set" && bytes[j..<min(k, n)].contains(61) { block = false }   // `=`
+                out.append((name, tagStart == firstNonWS, block))
+            }
+            i = k + 2
+        }
+        return out
     }
 
-    /// A `{% tag %}` … `{% endtag %}` block whose contents aren't indented.
-    private func templateFoldRange(at line: Int) -> Fold? {
-        guard let name = blockTagName(buffer.lineBytes(line)), !name.hasPrefix("end") else { return nil }
+    /// The block tag a line starts with (e.g. `if` for `{% if x %}`), when it opens a block.
+    private func templateOpener(_ tags: [(name: String, atStart: Bool, block: Bool)]) -> String? {
+        guard let first = tags.first, first.atStart, first.block, !first.name.hasPrefix("end") else { return nil }
+        return first.name
+    }
+
+    /// A `{% tag %}` … `{% endtag %}` block whose contents aren't indented. Counts every tag on
+    /// each line, so one-line blocks (`{% if a %}x{% endif %}`) net out and don't fold.
+    private func templateFoldRange(at line: Int, maxLines: Int = 5_000) -> Fold? {
+        let headerTags = templateTags(buffer.lineBytes(line))
+        guard let name = templateOpener(headerTags) else { return nil }
         let end = "end" + name
+        func step(_ depth: inout Int, _ tags: [(name: String, atStart: Bool, block: Bool)]) -> Bool {
+            for t in tags where t.block {
+                if t.name == name { depth += 1 } else if t.name == end { depth -= 1; if depth == 0 { return true } }
+            }
+            return false
+        }
         var depth = 0
+        if step(&depth, headerTags) || depth <= 0 { return nil }   // closed on its own line
         var l = line + 1
-        while l < min(buffer.lineCount, line + 5_000) {
-            if let n = blockTagName(buffer.lineBytes(l)) {
-                if n == name { depth += 1 }
-                if n == end {
-                    if depth == 0 { return l > line + 1 ? Fold(header: line, end: l) : nil }
-                    depth -= 1
-                }
+        let limit = min(buffer.lineCount, line + maxLines)
+        while l < limit {
+            if step(&depth, templateTags(buffer.lineBytes(l))) {
+                return l > line + 1 ? Fold(header: line, end: l) : nil
             }
             l += 1
         }
@@ -85,9 +127,10 @@ extension Editor {
 
     public func isFoldable(line: Int) -> Bool {
         guard line + 1 < buffer.lineCount else { return false }
-        if let name = blockTagName(buffer.lineBytes(line)), !name.hasPrefix("end") {
-            if indentFoldRange(at: line) != nil || templateFoldRange(at: line) != nil { return true }
-        }
+        // Called for every visible line on each edit: keep the template scan bounded. The
+        // indentation case below covers indented template blocks.
+        if templateOpener(templateTags(buffer.lineBytes(line))) != nil,
+           templateFoldRange(at: line, maxLines: 2_000) != nil { return true }
         let tab = config.tabSize
         guard let base = Editor.indentWidth(buffer.lineBytes(line), tabSize: tab) else { return false }
         var l = line + 1
@@ -103,15 +146,27 @@ extension Editor {
         if let f = foldRange(at: line) { return f }
         let tab = config.tabSize
         let own = Editor.indentWidth(buffer.lineBytes(line), tabSize: tab) ?? Int.max
+        var indentFold: Fold?
         var l = line - 1
         while l >= 0 && l > line - 100_000 {
             if let w = Editor.indentWidth(buffer.lineBytes(l), tabSize: tab), w < own {
-                if let f = foldRange(at: l), f.end >= line { return f }
-                return nil
+                if let f = foldRange(at: l), f.end >= line { indentFold = f }
+                break
             }
             l -= 1
         }
-        return nil
+        // Template blocks needn't be indented: look for an enclosing `{% tag %}` opener between
+        // the line and the indentation fold's header (anything found there is more inner).
+        if !language.templateTags.isEmpty {
+            let floor = max(indentFold?.header ?? -1, line - 5_000)
+            var t = line - 1
+            while t > floor {
+                if templateOpener(templateTags(buffer.lineBytes(t))) != nil,
+                   let f = templateFoldRange(at: t), f.end >= line { return f }
+                t -= 1
+            }
+        }
+        return indentFold
     }
 
     public func foldAtCarets() {

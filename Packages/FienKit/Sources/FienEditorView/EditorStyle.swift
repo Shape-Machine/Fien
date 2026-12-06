@@ -107,3 +107,35 @@ struct FontMetrics {
         }
     }
 }
+
+/// Diagnostics sorted by start offset with a running max of end offsets, so a redraw can find
+/// the marks overlapping the visible byte range by binary search instead of scanning them all.
+struct DiagnosticIndex {
+    let sorted: [DiagnosticMark]
+    private let maxUpper: [Int]  // maxUpper[i] = max(sorted[0...i].range.upperBound)
+
+    init(_ marks: [DiagnosticMark]) {
+        sorted = marks.sorted { $0.range.lowerBound < $1.range.lowerBound }
+        var m: [Int] = []
+        m.reserveCapacity(sorted.count)
+        var cur = Int.min
+        for d in sorted { cur = max(cur, d.range.upperBound); m.append(cur) }
+        maxUpper = m
+    }
+
+    /// Marks with `range.lowerBound <= hi && range.upperBound >= lo` (same test the drawing used).
+    func overlapping(_ lo: Int, _ hi: Int) -> ArraySlice<DiagnosticMark> {
+        // End: first index whose lowerBound > hi.
+        var a = 0, b = sorted.count
+        while a < b { let mid = (a + b) / 2; if sorted[mid].range.lowerBound <= hi { a = mid + 1 } else { b = mid } }
+        let end = a
+        // Start: first index whose running max upper >= lo (monotonic).
+        a = 0; b = end
+        while a < b { let mid = (a + b) / 2; if maxUpper[mid] >= lo { b = mid } else { a = mid + 1 } }
+        return sorted[a..<end]
+    }
+
+    func visible(_ lo: Int, _ hi: Int) -> [DiagnosticMark] {
+        overlapping(lo, hi).filter { $0.range.upperBound >= lo }
+    }
+}

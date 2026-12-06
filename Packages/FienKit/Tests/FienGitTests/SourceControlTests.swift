@@ -132,6 +132,55 @@ private func write(_ repo: GitRepository, _ name: String, _ text: String) throws
         #expect(!FileManager.default.fileExists(atPath: repo.root.appendingPathComponent("junk.txt").path))
     }
 
+    @Test func pathsWithGlobCharactersAreLiteral() async throws {
+        // `[id].txt` as a pattern matches `i.txt` and `d.txt`: those must be left alone.
+        let repo = try await makeRepo(["[id].txt": "a\n", "i.txt": "b\n", "d.txt": "c\n"])
+        for f in ["[id].txt", "i.txt", "d.txt"] { try write(repo, f, "edited\n") }
+        try write(repo, "[s].new", "x\n")
+        try write(repo, "s.new", "keep\n")
+        try await repo.discard(tracked: ["[id].txt"], untracked: ["[s].new"])
+        #expect(try repo.workingText(of: "[id].txt") == "a\n")
+        #expect(try repo.workingText(of: "i.txt") == "edited\n")
+        #expect(try repo.workingText(of: "d.txt") == "edited\n")
+        #expect(!FileManager.default.fileExists(atPath: repo.root.appendingPathComponent("[s].new").path))
+        #expect(try repo.workingText(of: "s.new") == "keep\n")
+        try write(repo, "[id].txt", "edited again\n")
+        try await repo.stage(["[id].txt"])
+        let staged = try await repo.snapshot().staged.map(\.path)
+        #expect(staged == ["[id].txt"])
+    }
+
+    @Test func partialStagingRefusesWhenTheFileMovedOn() async throws {
+        let repo = try await makeRepo()
+        try write(repo, "a.txt", "one\nTWO\nthree\n")
+        let shown = DiffSides(old: "one\ntwo\nthree\n", new: "one\nTWO\nthree\n")
+        // The file is saved again before the click: line numbers no longer match.
+        try write(repo, "a.txt", "zero\none\nTWO\nthree\n")
+        await #expect(throws: GitCommandError.self) {
+            try await repo.revert(LineSelection(old: [1], new: [1]), in: "a.txt", expecting: shown)
+        }
+        await #expect(throws: GitCommandError.self) {
+            try await repo.stage(LineSelection(old: [1], new: [1]), in: "a.txt", expecting: shown)
+        }
+        #expect(try repo.workingText(of: "a.txt") == "zero\none\nTWO\nthree\n")
+        #expect(try await repo.content(of: "a.txt", at: nil) == "one\ntwo\nthree\n")
+        // With the current texts it goes through.
+        let now = DiffSides(old: "one\ntwo\nthree\n", new: "zero\none\nTWO\nthree\n")
+        try await repo.stage(LineSelection(new: [0]), in: "a.txt", expecting: now)
+        #expect(try await repo.content(of: "a.txt", at: nil) == "zero\none\ntwo\nthree\n")
+    }
+
+    @Test func concurrentPartialStagesDontUndoEachOther() async throws {
+        let repo = try await makeRepo(["a.txt": "1\n2\n3\n4\n"])
+        try write(repo, "a.txt", "1\nB\n3\nD\n")
+        async let first: Void = repo.stage(LineSelection(old: [1], new: [1]), in: "a.txt")
+        async let second: Void = repo.stage(LineSelection(old: [3], new: [3]), in: "a.txt")
+        _ = try await (first, second)
+        // Run one at a time, the second sees the first's index and both changes stay staged.
+        let index = try await repo.content(of: "a.txt", at: nil)
+        #expect(index == "1\nB\n3\nD\n")
+    }
+
     @Test func stageAndUnstageLines() async throws {
         let repo = try await makeRepo()
         try write(repo, "a.txt", "zero\none\nTWO\nthree\nfour\n")

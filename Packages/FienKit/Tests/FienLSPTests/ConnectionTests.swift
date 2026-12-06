@@ -189,6 +189,18 @@ struct ConnectionTests {
         }
     }
 
+    @Test func serverThatNeverInitializesIsTerminated() async throws {
+        let dir = try makeTempDir("fien-silent-ls")
+        let pidFile = dir.appending(path: "pid")
+        // Records its pid, then reads stdin forever without answering `initialize`.
+        let client = LanguageServerClient(executable: URL(fileURLWithPath: "/bin/sh"),
+                                          arguments: ["-c", "echo $$ > '\(pidFile.path)'; exec cat > /dev/null"],
+                                          rootURL: dir)
+        await #expect(throws: (any Error).self) { try await client.start(timeout: .milliseconds(300)) }
+        let pid = try #require(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        #expect(await eventually { kill(pid, 0) != 0 })
+    }
+
     @Test func launchFailure() async throws {
         let c = LSPConnection(executable: URL(fileURLWithPath: "/nonexistent/server"))
         await #expect(throws: LSPError.self) { try await c.start() }
@@ -234,5 +246,25 @@ struct ConnectionTests {
         #expect(try await client.formatting(uri: file, options: .init(tabSize: 4, insertSpaces: true)).isEmpty)
         await client.shutdown()
         #expect(await client.isRunning == false)
+    }
+}
+
+@Suite struct TerminateTests {
+    /// `terminate` from a cancelled task must not spin until the grace deadline (Task.sleep throws
+    /// immediately when cancelled); it escalates to SIGKILL right away.
+    @Test func terminateFromCancelledTaskEscalatesPromptly() async throws {
+        let c = LSPConnection(executable: URL(fileURLWithPath: "/bin/sh"),
+                              arguments: ["-c", "trap '' TERM; while :; do sleep 1; done"])
+        try await c.start()
+        try await Task.sleep(for: .milliseconds(200))  // let the shell install its trap
+        let clock = ContinuousClock()
+        let started = clock.now
+        let t = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await c.terminate(grace: .seconds(5))
+        }
+        await t.value
+        #expect(clock.now - started < .seconds(2))
+        #expect(await c.waitForExit(timeout: .seconds(3)))
     }
 }

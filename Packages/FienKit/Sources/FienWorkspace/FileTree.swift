@@ -198,10 +198,16 @@ public final class FileTree {
     }
 
     isolated deinit {
+        stopWatching()
+    }
+
+    /// Stops file-system events for this tree (its window closed).
+    public func stopWatching() {
         if let s = stream {
             FSEventStreamStop(s)
             FSEventStreamInvalidate(s)
             FSEventStreamRelease(s)
+            stream = nil
         }
     }
 

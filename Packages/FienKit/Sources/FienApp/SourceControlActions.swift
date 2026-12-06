@@ -23,6 +23,9 @@ extension WorkspaceWindowController {
         return gitFolders.first?.git
     }
 
+    /// False once the window has closed: async work that finishes later must not show UI for it.
+    var isWindowOpen: Bool { app.windows.contains { $0 === self } }
+
     func showChanges() {
         ui.sidebarVisible = true
         ui.sidebarMode = .changes
@@ -44,11 +47,12 @@ extension WorkspaceWindowController {
     func openChangesForActiveFile() {
         guard let url = workspace.activeDocument?.url, let f = workspace.folder(containing: url),
               let root = f.git.repoRoot, let repo = f.git.repository, let rel = repo.relativePath(for: url) else { NSSound.beep(); return }
-        Task {
+        Task { [weak self] in
             let snap = try? await repo.snapshot()
+            guard let self, self.isWindowOpen else { return }
             let stagedOnly = snap.map { s in s.staged.contains { $0.path == rel } && !s.unstaged.contains { $0.path == rel } } ?? false
-            workspace.openDiffTab(DiffSpec(repoRoot: root, path: rel, mode: stagedOnly ? .staged : .unstaged))
-            activeEditorChanged()
+            self.workspace.openDiffTab(DiffSpec(repoRoot: root, path: rel, mode: stagedOnly ? .staged : .unstaged))
+            self.activeEditorChanged()
         }
     }
 
@@ -101,12 +105,14 @@ extension WorkspaceWindowController {
             workspace.statusMessage = "No git repository"
             return
         }
-        Task {
+        Task { [weak self] in
             let branches: [GitBranch]
             do { branches = try await repo.branches() } catch {
-                app.alert("Couldn’t list branches", error.localizedDescription)
+                guard let self, self.isWindowOpen else { return }
+                self.app.alert("Couldn’t list branches", error.localizedDescription)
                 return
             }
+            guard let self, self.isWindowOpen else { return }
             let current = branches.first { $0.isCurrent }?.name ?? git.branch ?? "detached HEAD"
             var items = [PaletteItem(title: "Create Branch…", subtitle: "from \(current)") { [weak self] in
                 self?.promptCreateBranch(git)
@@ -123,14 +129,15 @@ extension WorkspaceWindowController {
                     self?.switchBranch(target, in: git)
                 })
             }
-            showPalette(.list(title: "Switch branch (on \(current))", items: items))
+            self.showPalette(.list(title: "Switch branch (on \(current))", items: items))
         }
     }
 
     /// Switches branches; when local changes are in the way, offers to stash them first.
     func switchBranch(_ b: GitBranch, in git: GitCoordinator) {
-        Task {
+        Task { [weak self] in
             if await git.perform("Switching…", { try await $0.switchTo(b) }) { return }
+            guard let self, self.isWindowOpen else { return }
             guard let msg = git.lastError, GitCommandError(msg).blocksCheckout else { return }
             let a = NSAlert()
             a.messageText = "Your local changes would be overwritten by switching to “\(b.localName)”."
@@ -160,9 +167,10 @@ extension WorkspaceWindowController {
         guard a.runModal() == .alertFirstButtonReturn else { return }
         let name = f.stringValue.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: " ", with: "-")
         guard !name.isEmpty else { return }
-        Task {
+        Task { [weak self] in
             guard await repo.isValidBranchName(name) else {
-                app.alert("“\(name)” isn’t a valid branch name", "Branch names can’t contain spaces, “..”, “~”, “^”, “:” or end with “.lock”.")
+                guard let self, self.isWindowOpen else { return }
+                self.app.alert("“\(name)” isn’t a valid branch name", "Branch names can’t contain spaces, “..”, “~”, “^”, “:” or end with “.lock”.")
                 return
             }
             await git.perform { try await $0.createBranch(name) }
@@ -175,15 +183,15 @@ extension WorkspaceWindowController {
 
     func sync(_ action: SyncAction, _ git: GitCoordinator? = nil) {
         guard let git = git ?? activeGit else { workspace.statusMessage = "No git repository"; return }
-        Task {
+        Task { [weak self] in
             let ok: Bool
             switch action {
             case .fetch: ok = await git.perform("Fetching…") { try await $0.fetch() }
             case .pull: ok = await git.perform("Pulling…") { try await $0.pull() }
             case .push: ok = await git.perform("Pushing…") { try await $0.push() }
             }
-            if ok {
-                workspace.statusMessage = switch action { case .fetch: "Fetched"; case .pull: "Pulled"; case .push: "Pushed" }
+            if ok, let self, self.isWindowOpen {
+                self.workspace.statusMessage = switch action { case .fetch: "Fetched"; case .pull: "Pulled"; case .push: "Pushed" }
             }
         }
     }
@@ -193,17 +201,22 @@ extension WorkspaceWindowController {
     /// Lists the commits that touched `url` (the active file by default); picking one opens its diff.
     func showFileHistory(_ url: URL? = nil) {
         guard let url = url ?? workspace.activeDocument?.url ?? workspace.activeDocument?.diff?.fileURL else { NSSound.beep(); return }
-        Task {
-            let known = workspace.folder(containing: url)?.git.repository
+        let known = workspace.folder(containing: url)?.git.repository
+        Task { [weak self] in
             let repo: GitRepository?
             if let known, known.relativePath(for: url) != nil { repo = known } else { repo = await GitRepository.discover(at: url.deletingLastPathComponent()) }
-            guard let repo, let rel = repo.relativePath(for: url) else { workspace.statusMessage = "Not in a git repository"; return }
-            let commits: [GitFileCommit]
-            do { commits = try await repo.history(of: rel) } catch {
-                app.alert("Couldn’t read the file’s history", error.localizedDescription)
+            guard let repo, let rel = repo.relativePath(for: url) else {
+                if let self, self.isWindowOpen { self.workspace.statusMessage = "Not in a git repository" }
                 return
             }
-            guard !commits.isEmpty else { workspace.statusMessage = "\(url.lastPathComponent) has no commits yet"; return }
+            let commits: [GitFileCommit]
+            do { commits = try await repo.history(of: rel) } catch {
+                guard let self, self.isWindowOpen else { return }
+                self.app.alert("Couldn’t read the file’s history", error.localizedDescription)
+                return
+            }
+            guard let self, self.isWindowOpen else { return }
+            guard !commits.isEmpty else { self.workspace.statusMessage = "\(url.lastPathComponent) has no commits yet"; return }
             let items = commits.map { c in
                 PaletteItem(title: c.subject, subtitle: "\(c.shortOID) · \(c.author)\(c.previousPath.map { " · renamed from \($0)" } ?? "")",
                             detail: Self.relativeDate(c.date)) { [weak self] in
@@ -213,7 +226,7 @@ extension WorkspaceWindowController {
                     self.activeEditorChanged()
                 }
             }
-            showPalette(.list(title: "History of \(url.lastPathComponent) (\(commits.count) commits)", items: items))
+            self.showPalette(.list(title: "History of \(url.lastPathComponent) (\(commits.count) commits)", items: items))
         }
     }
 

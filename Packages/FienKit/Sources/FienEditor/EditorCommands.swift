@@ -24,6 +24,29 @@ extension Editor {
         return CaretContext(line: line, lineStart: start, bytes: bytes, column: min(offset - start, bytes.count))
     }
 
+    /// Start of the line break that ends just before `lineStart`: treats a raw `\r\n` (kept in
+    /// memory-mapped or mixed-ending buffers) as one unit so carets never land between them.
+    func lineBreakStart(before lineStart: Int) -> Int {
+        guard lineStart > 0 else { return 0 }
+        if lineStart >= 2, buffer.byte(at: lineStart - 1) == 10, buffer.byte(at: lineStart - 2) == 13 {
+            return lineStart - 2
+        }
+        return lineStart - 1
+    }
+
+    /// Line break to insert at `offset`: `\r\n` when the surrounding line already uses a raw
+    /// CRLF (raw buffers aren't normalized), otherwise `\n` (converted on save).
+    func lineBreak(near offset: Int) -> String {
+        let line = buffer.line(at: offset)
+        func endsWithCRLF(_ l: Int) -> Bool {
+            guard l >= 0, l + 1 < buffer.lineCount else { return false }
+            let next = buffer.lineStart(l + 1)
+            return next >= 2 && buffer.byte(at: next - 2) == 13
+        }
+        if line + 1 < buffer.lineCount { return endsWithCRLF(line) ? "\r\n" : "\n" }
+        return endsWithCRLF(line - 1) ? "\r\n" : "\n"
+    }
+
     /// Moves (or extends) all selections.
     public func move(_ motion: Motion, extend: Bool) {
         let newSet = selections.map { sel -> Selection in
@@ -46,7 +69,7 @@ extension Editor {
         switch motion {
         case .left:
             let c = context(offset)
-            if c.column == 0 { return (max(0, c.lineStart - 1), nil) }
+            if c.column == 0 { return (lineBreakStart(before: c.lineStart), nil) }
             return (c.lineStart + TextUnicode.previousGraphemeBoundary(in: c.bytes, before: c.column), nil)
         case .right:
             let c = context(offset)
@@ -56,7 +79,7 @@ extension Editor {
             return (c.lineStart + TextUnicode.nextGraphemeBoundary(in: c.bytes, after: c.column), nil)
         case .wordLeft:
             let c = context(offset)
-            if c.column == 0 { return (max(0, c.lineStart - 1), nil) }
+            if c.column == 0 { return (lineBreakStart(before: c.lineStart), nil) }
             return (c.lineStart + TextUnicode.previousWordBoundary(in: c.bytes, from: c.column), nil)
         case .wordRight:
             let c = context(offset)
@@ -66,7 +89,7 @@ extension Editor {
             return (c.lineStart + TextUnicode.nextWordBoundary(in: c.bytes, from: c.column), nil)
         case .subwordLeft:
             let c = context(offset)
-            if c.column == 0 { return (max(0, c.lineStart - 1), nil) }
+            if c.column == 0 { return (lineBreakStart(before: c.lineStart), nil) }
             return (c.lineStart + Editor.subwordBoundary(c.bytes, from: c.column, forward: false), nil)
         case .subwordRight:
             let c = context(offset)
@@ -469,17 +492,25 @@ extension Editor {
         let sels = selections.all
         // Wrap non-empty selections.
         if sels.allSatisfy({ !$0.isEmpty }) {
+            // All inserts are in original offsets. Touching selections share an offset: the
+            // closer of the earlier one and the opener of the next go in as one insert, in that
+            // order, so each selection is wrapped on its own: `(abc)(de)`, never `(abc()de)`.
+            let open = Array(pair.0.utf8), close = Array(pair.1.utf8)
             var edits: [TextEdit] = []
             var newSels: [Selection] = []
             var delta = 0
             for s in sels {
-                edits.append(TextEdit(range: s.lower..<s.lower, string: pair.0))
-                edits.append(TextEdit(range: s.upper..<s.upper, string: pair.1))
-                let o = pair.0.utf8.count
+                if let last = edits.last, last.range.lowerBound == s.lower {
+                    edits[edits.count - 1].text += open
+                } else {
+                    edits.append(TextEdit(range: s.lower..<s.lower, text: open))
+                }
+                edits.append(TextEdit(range: s.upper..<s.upper, text: close))
+                let o = open.count
                 newSels.append(Selection(anchor: s.anchor + delta + o, head: s.head + delta + o))
-                delta += o + pair.1.utf8.count
+                delta += o + close.count
             }
-            transact(edits, selections: SelectionSet(newSels), kind: .other)
+            transact(edits, selections: SelectionSet(newSels, primary: selections.primaryIndex), kind: .other)
             return true
         }
         // Only auto-close when the next char is whitespace/closer/end and (for quotes) the previous isn't a word char.
@@ -538,9 +569,10 @@ extension Editor {
         var extra: [Int] = []  // caret offset adjustment within inserted text
         for s in selections.all {
             let c = context(s.lower)
+            let nl = lineBreak(near: s.lower)
             let before = Array(c.bytes[0..<c.column])
             let indent = String(decoding: before.prefix { $0 == 32 || $0 == 9 }, as: UTF8.self)
-            guard config.autoIndent else { texts.append("\n"); extra.append(0); continue }
+            guard config.autoIndent else { texts.append(nl); extra.append(0); continue }
             let trimmedBefore = String(decoding: before, as: UTF8.self).trimmingCharacters(in: .whitespaces)
             var increase = language.indentAfter.contains { trimmedBefore.hasSuffix($0) }
             if language.id == "python" || language.id == "yaml" { increase = trimmedBefore.hasSuffix(":") || increase }
@@ -549,11 +581,11 @@ extension Editor {
             let lastBefore = before.last { $0 != 32 && $0 != 9 }
             if let lb = lastBefore, let nc = nextChar, let closer = Editor.openers[lb], closer == nc, s.isEmpty || true {
                 let inner = indent + config.indentUnit
-                texts.append("\n" + inner + "\n" + indent)
-                extra.append(-(indent.utf8.count + 1))
+                texts.append(nl + inner + nl + indent)
+                extra.append(-(indent.utf8.count + nl.utf8.count))
                 continue
             }
-            texts.append("\n" + indent + (increase ? config.indentUnit : ""))
+            texts.append(nl + indent + (increase ? config.indentUnit : ""))
             extra.append(0)
         }
         // Remove trailing whitespace on the line being left when it's whitespace-only.
@@ -612,10 +644,18 @@ extension Editor {
 
     public func indentLines() {
         let unit = Array(config.indentUnit.utf8)
-        let edits = selectedLines.compactMap { l -> TextEdit? in
-            if buffer.lineRange(l).isEmpty && selections.count == 1 && selectedLines.count > 1 { return nil }
-            let s = buffer.lineStart(l)
-            return TextEdit(range: s..<s, text: unit)
+        // Computed once: `selectedLines` is O(lines), so evaluating it per line was O(n²).
+        // and line starts are found in one sweep per run of selected lines.
+        var set = IndexSet()
+        for s in selections.all { set.insert(integersIn: selectedLineRange(s)) }
+        let skipBlank = selections.count == 1 && set.count > 1
+        var edits: [TextEdit] = []
+        edits.reserveCapacity(set.count)
+        for run in set.rangeView {
+            buffer.forEachLine(run) { _, start, bytes in
+                if !(skipBlank && bytes.isEmpty) { edits.append(TextEdit(range: start..<start, text: unit)) }
+                return true
+            }
         }
         transact(edits, selections: Editor.mapSelectionsForIndent(selections, edits: edits), kind: .indent)
     }
@@ -634,9 +674,9 @@ extension Editor {
 
     static func mapSelectionsForIndent(_ s: SelectionSet, edits: [TextEdit]) -> SelectionSet {
         // Insertions at line starts: carets at the line start should move along with the text.
-        s.map { sel in
-            Selection(anchor: Editor.map(sel.anchor, through: edits, stickToEnd: true),
-                      head: Editor.map(sel.head, through: edits, stickToEnd: true))
+        let m = OffsetMapper(edits)
+        return s.map { sel in
+            Selection(anchor: m.map(sel.anchor, stickToEnd: true), head: m.map(sel.head, stickToEnd: true))
         }
     }
 
@@ -651,7 +691,7 @@ extension Editor {
             guard off > 0 else { continue }
             let c = context(off)
             if c.column == 0 {
-                edits.append(TextEdit(range: (off - 1)..<off, text: []))
+                edits.append(TextEdit(range: lineBreakStart(before: off)..<off, text: []))
                 continue
             }
             // Delete an empty auto-closed pair.
@@ -708,7 +748,7 @@ extension Editor {
         for s in selections.all {
             if !s.isEmpty { edits.append(TextEdit(range: s.range, text: [])); continue }
             let c = context(s.head)
-            let start = c.column == 0 ? max(0, s.head - 1) : c.lineStart
+            let start = c.column == 0 ? lineBreakStart(before: s.head) : c.lineStart
             edits.append(TextEdit(range: start..<s.head, text: []))
         }
         transact(dedupe(edits), kind: .deleteBackward)
@@ -720,7 +760,9 @@ extension Editor {
         for s in selections.all {
             if !s.isEmpty { edits.append(TextEdit(range: s.range, text: [])); continue }
             let c = context(s.head)
-            let end = c.column >= c.bytes.count ? min(buffer.length, s.head + 1) : c.lineStart + c.bytes.count
+            let end = c.column >= c.bytes.count
+                ? (c.line + 1 < buffer.lineCount ? buffer.lineStart(c.line + 1) : buffer.length)
+                : c.lineStart + c.bytes.count
             edits.append(TextEdit(range: s.head..<end, text: []))
         }
         transact(dedupe(edits), kind: .deleteForward)
@@ -990,7 +1032,8 @@ extension Editor {
             case .upper: return str.uppercased()
             case .lower: return str.lowercased()
             case .title: return str.capitalized
-            case .swap: return String(str.map { $0.isUppercase ? Character($0.lowercased()) : Character($0.uppercased()) })
+            // A case change can produce several characters ("ß" → "SS"), so join strings.
+            case .swap: return str.map { $0.isUppercase ? $0.lowercased() : $0.uppercased() }.joined()
             }
         }
         replaceSelections(with: texts, selectInserted: true)
@@ -1015,15 +1058,34 @@ extension Editor {
     /// F5: sort selected lines (or the whole document if nothing is selected).
     public func sortLines(caseSensitive: Bool = false, reverse: Bool = false, unique: Bool = false) {
         let multi = selections.all.contains { !$0.isEmpty }
-        let ranges: [ClosedRange<Int>] = multi ? selections.all.map { selectedLineRange($0) } : [0...(buffer.lineCount - 1)]
+        var ranges: [ClosedRange<Int>] = []
+        if multi {
+            // Selections sharing a line would otherwise produce overlapping edits that lose or
+            // duplicate text: merge them into disjoint line ranges first.
+            for r in selections.all.filter({ !$0.isEmpty }).map({ selectedLineRange($0) }).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                if let last = ranges.last, r.lowerBound <= last.upperBound {
+                    ranges[ranges.count - 1] = last.lowerBound...max(last.upperBound, r.upperBound)
+                } else {
+                    ranges.append(r)
+                }
+            }
+        } else {
+            // A trailing newline stays at the end: the empty last line isn't sorted.
+            var last = buffer.lineCount - 1
+            if last > 0 && buffer.lineRange(last).isEmpty { last -= 1 }
+            ranges = [0...last]
+        }
         var edits: [TextEdit] = []
-        for r in ranges {
-            var lines = r.map { buffer.string(in: buffer.lineRange($0)) }
+        for r in ranges where r.count > 1 {
+            // Sort line contents only (without `\r`), so a raw CRLF line keeps its break.
+            var lines = r.map { buffer.lineString($0) }
             lines.sort { a, b in caseSensitive ? a < b : a.localizedStandardCompare(b) == .orderedAscending }
             if reverse { lines.reverse() }
             if unique { var seen = Set<String>(); lines = lines.filter { seen.insert($0).inserted } }
-            let lo = buffer.lineStart(r.lowerBound), hi = buffer.lineRange(r.upperBound).upperBound
-            edits.append(TextEdit(range: lo..<hi, string: lines.joined(separator: "\n")))
+            let lo = buffer.lineStart(r.lowerBound)
+            let lastStart = buffer.lineStart(r.upperBound)
+            let hi = lastStart + buffer.lineBytes(r.upperBound).count
+            edits.append(TextEdit(range: lo..<hi, string: lines.joined(separator: lineBreak(near: lo))))
         }
         transact(edits, kind: .other)
     }

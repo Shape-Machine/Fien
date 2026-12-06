@@ -166,7 +166,8 @@ private func render(_ md: String) -> String { MarkdownHTMLRenderer.renderBody(md
         #expect(page.contains("window.fienScrollToLine"))
         #expect(page.contains("window.fienSetBody"))
         #expect(page.contains("messageHandlers.fienScroll"))
-        #expect(page.contains(#"<h1 id="hi" data-line="0">Hi</h1>"#))
+        // The body is installed by script, embedded as an escaped JS string literal.
+        #expect(page.contains(MarkdownHTMLRenderer.javaScriptStringLiteral(#"<h1 id="hi" data-line="0">Hi</h1>"#).dropFirst().dropLast()))
         let light = MarkdownHTMLRenderer.renderPage("x", isDark: false, baseFontSize: 14.5)
         #expect(light.contains(#"<html class="light">"#))
         #expect(light.contains("--fien-font-size: 14.5px"))

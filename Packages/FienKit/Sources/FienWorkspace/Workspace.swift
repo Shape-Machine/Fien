@@ -163,6 +163,10 @@ public final class Workspace: Identifiable {
         tree.setIndexFilter(excludePatterns: settings.fileExcludePatterns + settings.searchExcludePatterns,
                             respectGitignore: settings.respectGitignore)
         tree.onFilesChanged = { [weak self, weak g] changes in self?.filesChanged(changes, root: r, git: g) }
+        if g !== git {
+            // Document gutters live in the workspace coordinator: tell it when this folder's HEAD moves.
+            g.onHeadMoved = { [weak self] repoRoot in self?.git.repositoryHeadMoved(root: repoRoot) }
+        }
         folders.append(ProjectFolder(url: r, tree: tree, git: g))
         g.attach(root: r, tree: tree)
         syncLSPFolders()
@@ -624,6 +628,7 @@ public final class Workspace: Identifiable {
     /// Checks open documents for on-disk modifications and reloads clean ones. With `paths`
     /// (absolute, standardized), only documents at those paths are examined.
     public func checkExternalChanges(paths: Set<String>? = nil) {
+        guard !isClosed else { return }
         if let paths {
             if !externalCheckAll { externalCheckPaths.formUnion(paths) }
         } else {
@@ -644,11 +649,13 @@ public final class Workspace: Identifiable {
                     if !all {
                         guard let p = doc.url?.standardizedFileURL.path, only.contains(p) else { continue }
                     }
+                    // A mapped file truncated on disk would SIGBUS on the next read: zero the lost pages first.
+                    if doc.isMapped { _ = doc.editor.buffer.guardMappedStorageAgainstTruncation() }
                     guard doc.diskChangedExternally() else { continue }
                     guard doc.existsOnDisk else { continue }
                     if doc.isDirty {
                         if self.confirmReloadDirty?(doc) == true { try? doc.reloadFromDisk(settings: self.settings) }
-                        else { doc.fileModificationDate = (try? FileManager.default.attributesOfItem(atPath: doc.url!.path))?[.modificationDate] as? Date }
+                        else { doc.recordDiskState() }
                     } else {
                         try? doc.reloadFromDisk(settings: self.settings)
                     }
@@ -691,6 +698,16 @@ public final class Workspace: Identifiable {
         var out: [URL: String] = [:]
         for d in allDocuments where d.isDirty && !d.isLargeFile { if let u = d.url { out[u.standardizedFileURL] = d.editor.buffer.string } }
         return out
+    }
+
+    /// True once the window closed: nothing reacts to disk changes any more.
+    public private(set) var isClosed = false
+
+    /// Stops watching files and asking questions; called when the window closes.
+    public func close() {
+        isClosed = true
+        confirmReloadDirty = nil
+        for f in folders { f.tree.stopWatching(); f.git.stopWatching() }
     }
 
     public func shutdown() async {

@@ -117,11 +117,35 @@ public enum TemplateNavigation {
         while hi < bytes.count, bytes[hi] != 34, bytes[hi] != 39 { hi += 1 }
         guard lo > 0, hi < bytes.count, bytes[lo - 1] == bytes[hi], hi > lo else { return nil }
         let name = String(decoding: bytes[lo..<hi], as: UTF8.self)
-        let before = String(decoding: bytes[..<(lo - 1)], as: UTF8.self).lowercased()
-        let keywords = ["extends", "include", "import", "from", "embed", "use", "render", "partial", "template",
-                        "section", "layout", "component", "each", "sprite"]
-        guard keywords.contains(where: { before.contains($0) }) else { return nil }
+        let before = String(decoding: bytes[..<(lo - 1)], as: UTF8.self)
+        let range = NSRange(location: 0, length: (before as NSString).length)
+        guard referencePrefix.firstMatch(in: before, range: range) != nil else { return nil }
         return name
+    }
+
+    /// The text before a template name's opening quote must end with a reference keyword, as a
+    /// whole word, right before the string: `extends "`, `include('`, `@include('`,
+    /// `render partial: "`, `:layout => "`, `{% include ['a.html', "` …
+    /// (A keyword merely somewhere earlier on the line — `user` for `use` — doesn't count.)
+    private static let referencePrefix: NSRegularExpression = {
+        let keywords = ["extends", "include", "includeIf", "includeFirst", "include_once", "import", "from",
+                        "embed", "use", "render", "partial", "template", "section", "layout", "component",
+                        "each", "sprite"].joined(separator: "|")
+        let earlierItems = #"(?:\[\s*(?:(?:"[^"]*"|'[^']*')\s*,\s*)*)?"#          // array of names
+        let pattern = #"(?<![\w$.])(?<!\w-)(?:"# + keywords + #")\s*(?:\(\s*|:\s*|=>\s*|=\s*)?"# + earlierItems + "$"
+        return try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+    }()
+
+    /// Absolute paths, best first, where `name` may live relative to the referencing document's
+    /// own folder (`include('./header')`, `render "form"` next to the view, `../layouts/base.html`).
+    public static func documentRelativeCandidates(grammar: String, name: String, documentPath: String) -> [String] {
+        guard !documentPath.isEmpty, !name.hasPrefix("/") else { return [] }
+        let dir = (documentPath as NSString).deletingLastPathComponent
+        var seen = Set<String>()
+        return candidatePaths(grammar: grammar, name: name).compactMap { cand in
+            let p = ((dir as NSString).appendingPathComponent(cand) as NSString).standardizingPath
+            return seen.insert(p).inserted ? p : nil
+        }
     }
 
     /// Relative paths the named template may live at, best first. A file whose project-relative

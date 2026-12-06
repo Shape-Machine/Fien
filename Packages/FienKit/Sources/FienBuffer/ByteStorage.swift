@@ -43,20 +43,75 @@ public final class ByteStorage: @unchecked Sendable {
         }
     }
 
+    /// For memory-mapped storage: the open file and a watcher that guards against truncation.
+    private var mappedFD: Int32 = -1
+    private var watcher: DispatchSourceFileSystemObject?
+    /// Bytes of the mapping still backed by the file (`capacity` until it's truncated).
+    private let validLength = Atomic<Int>(0)
+    private let guardLock = Mutex<Void>(())
+
     init(mmapBase: UnsafeMutableRawPointer, length: Int) {
         base = mmapBase
         capacity = length
         count = length
         backing = .mmap(length: length)
+        validLength.store(length, ordering: .relaxed)
     }
 
     deinit {
+        watcher?.cancel()   // its cancel handler closes `mappedFD`
+        if watcher == nil && mappedFD >= 0 { close(mappedFD) }
         switch backing {
         case .heap: base?.deallocate()
         case .mmap(let length): if let base { munmap(base, length) }
         case .none: break
         }
     }
+
+    var isMemoryMapped: Bool {
+        if case .mmap = backing { return true }
+        return false
+    }
+
+    /// True once the mapped file was found shorter than the mapping: the bytes past its new end
+    /// read as zeros (they're gone from disk) and the document should be treated as changed on disk.
+    public var isTruncated: Bool { validLength.load(ordering: .relaxed) < capacity }
+
+    /// For memory-mapped storage: checks the file's current size and, if it was truncated below
+    /// the mapping, replaces the pages past its end with zero-filled anonymous memory, so reading
+    /// them no longer raises SIGBUS. Returns whether the storage is (now or already) truncated.
+    @discardableResult
+    func guardAgainstTruncation() -> Bool {
+        guard case .mmap(let length) = backing, let base, mappedFD >= 0 else { return false }
+        return guardLock.withLock { _ in
+            var st = stat()
+            guard fstat(mappedFD, &st) == 0 else { return isTruncated }
+            let size = max(0, Int(st.st_size))
+            guard size < validLength.load(ordering: .relaxed) else { return isTruncated }
+            // Pages wholly past EOF fault with SIGBUS; the page holding EOF reads zeros past it.
+            let page = Int(getpagesize())
+            let keep = min(length, (size + page - 1) / page * page)
+            if keep < length {
+                _ = mmap(base.advanced(by: keep), length - keep, PROT_READ, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0)
+            }
+            validLength.store(size, ordering: .relaxed)
+            return true
+        }
+    }
+
+    /// Keeps `fd` (a descriptor of the mapped file) and watches it, guarding against truncation
+    /// as soon as the file changes. Per-storage; nothing global is installed.
+    private func watch(fd: Int32) {
+        mappedFD = fd
+        let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .extend, .attrib, .delete, .rename, .revoke],
+                                                            queue: ByteStorage.watchQueue)
+        src.setEventHandler { [weak self] in self?.guardAgainstTruncation() }
+        src.setCancelHandler { close(fd) }
+        watcher = src
+        src.resume()
+    }
+
+    private static let watchQueue = DispatchQueue(label: "fien.mmap-guard", qos: .userInitiated)
 
     @inline(__always)
     func pointer(at offset: Int) -> UnsafeRawPointer {
@@ -76,7 +131,10 @@ public final class ByteStorage: @unchecked Sendable {
             throw BufferError.io(String(cString: strerror(errno)))
         }
         madvise(p, length, MADV_SEQUENTIAL)
-        return ByteStorage(mmapBase: p, length: length)
+        let storage = ByteStorage(mmapBase: p, length: length)
+        let watchFD = dup(fd)
+        if watchFD >= 0 { storage.watch(fd: watchFD) }
+        return storage
     }
 }
 

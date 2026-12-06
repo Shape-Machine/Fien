@@ -228,3 +228,38 @@ func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         #expect(LanguageServerClient.lookup(section: nil, in: settings) == settings)
     }
 }
+
+@Suite struct WorkspaceEditOrderTests {
+    @Test func operationsKeepDocumentChangesOrder() throws {
+        // create -> edit the new file -> rename it -> edit under the new name -> delete another.
+        let we = try decode(WorkspaceEdit.self, """
+        {"documentChanges":[
+          {"kind":"create","uri":"file:///n.txt"},
+          {"textDocument":{"uri":"file:///n.txt","version":null},"edits":[
+            {"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"a"}]},
+          {"kind":"rename","oldUri":"file:///n.txt","newUri":"file:///m.txt"},
+          {"textDocument":{"uri":"file:///m.txt","version":null},"edits":[
+            {"range":{"start":{"line":0,"character":1},"end":{"line":0,"character":1}},"newText":"b"}]},
+          {"kind":"delete","uri":"file:///gone"}]}
+        """)
+        let kinds: [String] = we.operations.map {
+            switch $0 {
+            case .create(let c): "create \(c.uri)"
+            case .edit(let e): "edit \(e.textDocument.uri)"
+            case .rename(let r): "rename \(r.oldUri)->\(r.newUri)"
+            case .delete(let d): "delete \(d.uri)"
+            }
+        }
+        #expect(kinds == ["create file:///n.txt", "edit file:///n.txt", "rename file:///n.txt->file:///m.txt",
+                          "edit file:///m.txt", "delete file:///gone"])
+    }
+
+    @Test func operationsFromChangesMap() throws {
+        let we = try decode(WorkspaceEdit.self, """
+        {"changes":{"file:///b":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"x"}],
+                    "file:///a":[]}}
+        """)
+        let uris: [String] = we.operations.compactMap { if case .edit(let e) = $0 { e.textDocument.uri } else { nil } }
+        #expect(uris == ["file:///a", "file:///b"])
+    }
+}

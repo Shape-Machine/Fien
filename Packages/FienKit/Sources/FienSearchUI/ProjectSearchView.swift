@@ -12,6 +12,7 @@ public struct ProjectSearchView: View {
     @State private var confirmReplace = false
     @State private var replaceError: String?
     @State private var replacing = false
+    @State private var showReplaceFailures = false
 
     private enum Field: Hashable { case query, replacement, include, exclude }
 
@@ -35,7 +36,7 @@ public struct ProjectSearchView: View {
             Button("Replace", role: .destructive) { performReplace() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Replace \(model.replaceSummary) with “\(model.replacement)”? Open files are changed in the editor (undoable, left unsaved); other files are rewritten on disk.")
+            Text(model.replaceConfirmationMessage)
         }
         .alert("Replace Failed", isPresented: Binding(get: { replaceError != nil }, set: { if !$0 { replaceError = nil } })) {
             Button("OK", role: .cancel) {}
@@ -105,7 +106,7 @@ public struct ProjectSearchView: View {
                             .frame(width: 20, height: 18)
                     }
                     .buttonStyle(.borderless)
-                    .disabled(model.results.isEmpty || model.query.isEmpty || replacing)
+                    .disabled(!model.canReplaceAll || replacing)
                     .help("Replace All")
                 }
             }
@@ -137,6 +138,27 @@ public struct ProjectSearchView: View {
                 }
             }
             .padding(.leading, 18)
+
+            if let status = model.lastReplaceStatus {
+                let failed = !model.lastReplaceFailures.isEmpty
+                Button {
+                    if failed { showReplaceFailures = true }
+                } label: {
+                    Label(status, systemImage: failed ? "exclamationmark.triangle" : "checkmark.circle")
+                        .font(.ui(11).monospacedDigit())
+                        .foregroundStyle(failed ? Color.orange : Color.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .buttonStyle(.plain)
+                .help(failed ? model.lastReplaceFailureDetails : status)
+                .padding(.leading, 18)
+                .alert("Some files weren’t changed", isPresented: $showReplaceFailures) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(model.lastReplaceFailureDetails)
+                }
+            }
         }
     }
 
@@ -238,8 +260,13 @@ public struct ProjectSearchView: View {
         Task {
             defer { replacing = false }
             do {
-                let n = try await model.replaceAll()
-                model.workspace.statusMessage = "Replaced \(n.formatted()) \(n == 1 ? "occurrence" : "occurrences")"
+                _ = try await model.replaceAll()
+                var message = model.lastReplaceStatus ?? ""
+                let skipped = model.lastReplaceSkippedFiles
+                if skipped > 0 {
+                    message += " — skipped \(skipped.formatted()) UTF-16 \(skipped == 1 ? "file" : "files") (open \(skipped == 1 ? "it" : "them") to replace in the editor)"
+                }
+                model.workspace.statusMessage = message
             } catch {
                 replaceError = ProjectSearchModel.message(for: error)
             }

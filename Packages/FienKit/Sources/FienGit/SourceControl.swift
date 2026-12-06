@@ -64,6 +64,37 @@ public struct GitStatusSnapshot: Sendable, Equatable {
         if let oid { return String(oid.prefix(7)) }
         return "No commits"
     }
+
+    /// The branch name, or the short commit when detached (nil before the first commit on a
+    /// detached HEAD): what `GitRepository.headState()` reports.
+    public var headState: GitRepository.HeadState {
+        GitRepository.HeadState(oid: oid, branch: branch ?? oid.map { String($0.prefix(7)) })
+    }
+
+    /// Sidebar status per changed path (as `GitRepository.status()` reports it), derived from
+    /// the staged/unstaged split so one `git status` run serves both.
+    public var fileStatuses: [String: GitFileStatus] {
+        var xy: [String: (x: Character, y: Character)] = [:]
+        var result: [String: GitFileStatus] = [:]
+        for c in changes {
+            switch c.area {
+            case .staged: xy[c.path, default: (" ", " ")].x = c.code
+            case .unstaged: xy[c.path, default: (" ", " ")].y = c.code
+            case .untracked: result[c.path] = .untracked
+            case .conflicted: result[c.path] = .conflicted
+            }
+        }
+        for (path, v) in xy where result[path] == nil {
+            if let st = GitRepository.classify(x: v.x, y: v.y) { result[path] = st }
+        }
+        return result
+    }
+
+    /// `fileStatuses` plus aggregated entries for every ancestor directory
+    /// (as `GitRepository.statusIncludingParents()`).
+    public var fileStatusesIncludingParents: [String: GitFileStatus] {
+        GitRepository.addingParents(fileStatuses)
+    }
 }
 
 /// A local or remote-tracking branch.
@@ -119,8 +150,12 @@ public struct GitCommandError: Error, LocalizedError, Sendable, Equatable {
 }
 
 extension GitRepository {
-    /// Network operations (fetch, pull, push) may legitimately take a while.
+    /// Network operations without hooks (fetch) may legitimately take a while.
     public static let networkTimeout: TimeInterval = 180
+    /// Commands that run hooks (commit, push, pull/merge, checkout) have no time limit: a
+    /// pre-commit hook running a test suite can take minutes. They stop when the calling task
+    /// is cancelled (see `GitCoordinator.cancelAction()`).
+    public static let hookTimeout: TimeInterval? = nil
 
     // MARK: Status
 
@@ -197,11 +232,17 @@ extension GitRepository {
     /// Stages whole paths (new, modified and deleted files alike).
     public func stage(_ paths: [String]) async throws {
         guard !paths.isEmpty else { return }
-        try await git(["add", "-A", "--"] + paths)
+        try await serialized { try await self.git(["add", "-A", "--"] + paths) }
     }
 
     /// Unstages whole paths, keeping working tree changes.
     public func unstage(_ paths: [String]) async throws {
+        guard !paths.isEmpty else { return }
+        try await serialized { try await self.unstageNow(paths) }
+    }
+
+    /// `unstage(_:)` without queueing (for use inside a serialized operation).
+    func unstageNow(_ paths: [String]) async throws {
         guard !paths.isEmpty else { return }
         if await hasHead() {
             try await git(["restore", "--staged", "--"] + paths)
@@ -214,8 +255,11 @@ extension GitRepository {
     /// Throws away working tree changes: tracked paths go back to their staged (index) version,
     /// untracked files are deleted. This cannot be undone.
     public func discard(tracked: [String], untracked: [String]) async throws {
-        if !tracked.isEmpty { try await git(["restore", "--worktree", "--"] + tracked) }
-        if !untracked.isEmpty { try await git(["clean", "-f", "-q", "--"] + untracked) }
+        guard !tracked.isEmpty || !untracked.isEmpty else { return }
+        try await serialized {
+            if !tracked.isEmpty { try await self.git(["restore", "--worktree", "--"] + tracked) }
+            if !untracked.isEmpty { try await self.git(["clean", "-f", "-q", "--"] + untracked) }
+        }
     }
 
     // MARK: Contents
@@ -260,11 +304,15 @@ extension GitRepository {
     // MARK: Commits
 
     /// Commits the staged changes. `amend` replaces the last commit (message and content).
+    /// The message is kept as written apart from surrounding blank lines and trailing spaces:
+    /// lines starting with `#` (`#123 Fix crash`) are not comments here, since the message
+    /// never comes from git's editor template.
     @discardableResult
     public func commit(message: String, amend: Bool = false) async throws -> String {
-        var args = ["commit", "--cleanup=strip", "-F", "-"]
+        var args = ["commit", "--cleanup=whitespace", "-F", "-"]
         if amend { args.append("--amend") }
-        try await git(args, input: Data(message.utf8))
+        let commitArgs = args
+        try await serialized { try await self.git(commitArgs, input: Data(message.utf8), timeout: Self.hookTimeout) }
         let out = try await GitRunner.runChecked(["rev-parse", "HEAD"], in: root)
         return out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -309,12 +357,17 @@ extension GitRepository {
     /// Switches to a branch. A remote branch is checked out as a new local branch tracking it
     /// (or the existing local branch of that name).
     public func switchTo(_ branch: GitBranch) async throws {
+        try await serialized { try await self.switchToNow(branch) }
+    }
+
+    private func switchToNow(_ branch: GitBranch) async throws {
         if branch.isRemote {
             let local = branch.localName
             let exists = (try? await GitRunner.run(["rev-parse", "-q", "--verify", "refs/heads/\(local)"], in: root))?.status == 0
-            if exists { try await git(["switch", local]) } else { try await git(["switch", "--track", branch.name]) }
+            if exists { try await git(["switch", local], timeout: Self.hookTimeout) }
+            else { try await git(["switch", "--track", branch.name], timeout: Self.hookTimeout) }
         } else {
-            try await git(["switch", branch.name])
+            try await git(["switch", branch.name], timeout: Self.hookTimeout)
         }
     }
 
@@ -322,7 +375,8 @@ extension GitRepository {
     public func createBranch(_ name: String, from start: String? = nil) async throws {
         var args = ["switch", "-c", name]
         if let start { args.append(start) }
-        try await git(args)
+        let switchArgs = args
+        try await serialized { try await self.git(switchArgs, timeout: Self.hookTimeout) }
     }
 
     /// Whether `name` is a valid new branch name.
@@ -333,7 +387,7 @@ extension GitRepository {
 
     /// Stashes all local changes (including untracked files).
     public func stash(message: String) async throws {
-        try await git(["stash", "push", "--include-untracked", "-m", message])
+        try await serialized { try await self.git(["stash", "push", "--include-untracked", "-m", message]) }
     }
 
     // MARK: Sync
@@ -343,7 +397,7 @@ extension GitRepository {
     }
 
     public func pull() async throws {
-        try await git(["pull"], timeout: Self.networkTimeout)
+        try await serialized { try await self.git(["pull"], timeout: Self.hookTimeout) }
     }
 
     /// Pushes the current branch, setting its upstream on the first push.
@@ -355,9 +409,9 @@ extension GitRepository {
             guard let remote = remotes.contains("origin") ? "origin" : remotes.first else {
                 throw GitCommandError("This repository has no remote to push to.")
             }
-            try await git(["push", "--set-upstream", remote, "HEAD"], timeout: Self.networkTimeout)
+            try await git(["push", "--set-upstream", remote, "HEAD"], timeout: Self.hookTimeout)
         } else {
-            try await git(["push"], timeout: Self.networkTimeout)
+            try await git(["push"], timeout: Self.hookTimeout)
         }
     }
 
@@ -365,33 +419,42 @@ extension GitRepository {
 
     /// Commits that touched `path`, newest first, following renames.
     public func history(of path: String, limit: Int = 500) async throws -> [GitFileCommit] {
+        // -z: paths come back raw (not C-quoted), so `café.txt` stays `café.txt`.
         let out = try await GitRunner.runChecked(
-            ["log", "--follow", "-M", "--name-status", "-n", String(limit),
-             "--format=%x1e%H%x00%h%x00%an%x00%at%x00%s", "--", path], in: root)
-        return Self.parseHistory(out.stdoutString, fallbackPath: path)
+            ["log", "-z", "--follow", "-M", "--name-status", "-n", String(limit),
+             "--format=%x1e%H%x1f%h%x1f%an%x1f%at%x1f%s", "--", path], in: root)
+        return Self.parseHistory(out.stdout, fallbackPath: path)
     }
 
-    static func parseHistory(_ text: String, fallbackPath: String) -> [GitFileCommit] {
+    /// Parses `log -z --name-status` output: each record is `RS header NUL`, then
+    /// `\nSTATUS NUL path NUL` (renames and copies: `STATUS NUL old NUL new NUL`).
+    static func parseHistory(_ data: Data, fallbackPath: String) -> [GitFileCommit] {
         var result: [GitFileCommit] = []
-        for record in text.split(separator: "\u{1e}") {
-            let lines = record.split(separator: "\n", omittingEmptySubsequences: true)
-            guard let header = lines.first else { continue }
-            let f = header.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+        for record in data.split(separator: 0x1e) {
+            var fields = record.split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+            guard !fields.isEmpty else { continue }
+            let f = fields.removeFirst().split(separator: "\u{1f}", maxSplits: 4, omittingEmptySubsequences: false).map(String.init)
             guard f.count >= 5 else { continue }
             var path = fallbackPath
             var previous: String?
-            for l in lines.dropFirst() {
-                let cols = l.split(separator: "\t").map(String.init)
-                guard let status = cols.first, cols.count >= 2 else { continue }
-                if status.hasPrefix("R") || status.hasPrefix("C"), cols.count >= 3 {
-                    previous = cols[1]; path = cols[2]
+            var i = 0
+            while i < fields.count {
+                let status = fields[i].trimmingCharacters(in: .newlines)
+                i += 1
+                guard let kind = status.first, kind.isLetter else { continue }
+                if kind == "R" || kind == "C" {
+                    guard i + 1 < fields.count else { break }
+                    previous = fields[i]; path = fields[i + 1]
+                    i += 2
                 } else {
-                    path = cols[1]
+                    guard i < fields.count else { break }
+                    path = fields[i]
+                    i += 1
                 }
             }
             result.append(GitFileCommit(oid: f[0], shortOID: f[1], author: f[2],
                                         date: Date(timeIntervalSince1970: Double(f[3]) ?? 0),
-                                        subject: f[4], path: path, previousPath: previous))
+                                        subject: f[4].trimmingCharacters(in: .newlines), path: path, previousPath: previous))
         }
         return result
     }
@@ -399,7 +462,7 @@ extension GitRepository {
     // MARK: Helpers
 
     @discardableResult
-    private func git(_ args: [String], input: Data? = nil, timeout: TimeInterval = GitRunner.timeout) async throws -> GitOutput {
+    func git(_ args: [String], input: Data? = nil, timeout: TimeInterval? = GitRunner.timeout) async throws -> GitOutput {
         let out = try await GitRunner.run(args, in: root, input: input, timeout: timeout)
         guard out.status == 0 else {
             let err = out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)

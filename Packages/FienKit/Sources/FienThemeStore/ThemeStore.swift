@@ -28,10 +28,18 @@ public final class ThemeStore {
     private var nextOffset = 0
     private var total = 0
     private var searchGeneration = 0
+    /// The running page load (tests await it).
+    private(set) var loadTask: Task<Void, Never>?
+    /// Most pages one `loadMore()` fetches while they add nothing visible (all filtered out).
+    var maxEmptyPages = 5
+    var pageSize = 24
 
     // Previews: themes loaded from downloaded packages (not installed), by entry id.
     public private(set) var previews: [String: [Theme]] = [:]
     public private(set) var previewErrors: [String: String] = [:]
+    /// When each preview last failed; a failure is retried once `previewRetryInterval` has passed.
+    private var previewFailedAt: [String: Date] = [:]
+    var previewRetryInterval: TimeInterval = 30
     private var previewTasks: [String: Task<[Theme], any Error>] = [:]
     private let downloads = Limiter(4)
 
@@ -82,35 +90,46 @@ public final class ThemeStore {
     }
 
     /// Loads the next page. Results without color themes (icon themes, miscategorized extensions) are dropped.
+    /// When a page adds nothing visible (every result dropped or filtered out by the Dark/Light
+    /// filter), the following pages are fetched too, up to `maxEmptyPages`, so infinite scroll
+    /// does not stall with nothing new on screen.
     public func loadMore() {
         guard !isSearching || nextOffset == 0 else { return }
         let gen = searchGeneration
-        let q = query, s = (query.isEmpty && sort == .relevance) ? .popular : sort, offset = nextOffset
+        let q = query, s = (query.isEmpty && sort == .relevance) ? .popular : sort
         isSearching = true
-        Task {
+        loadTask = Task {
             defer { if gen == self.searchGeneration { self.isSearching = false } }
-            do {
-                let page = try await client.search(query: q, sort: s, offset: offset, size: 24)
-                guard gen == searchGeneration else { return }
-                let client = self.client
-                let withVariants = await withTaskGroup(of: (Int, [ThemeVariant]).self) { group in
-                    for (i, e) in page.entries.enumerated() {
-                        group.addTask { (i, (try? await client.variants(for: e)) ?? []) }
+            var pages = 0
+            repeat {
+                let visibleBefore = visibleEntries.count
+                let offset = nextOffset
+                do {
+                    let page = try await client.search(query: q, sort: s, offset: offset, size: pageSize)
+                    guard gen == searchGeneration else { return }
+                    let client = self.client
+                    let withVariants = await withTaskGroup(of: (Int, [ThemeVariant]).self) { group in
+                        for (i, e) in page.entries.enumerated() {
+                            group.addTask { (i, (try? await client.variants(for: e)) ?? []) }
+                        }
+                        var out = page.entries
+                        for await (i, v) in group { out[i].variants = v }
+                        return out
                     }
-                    var out = page.entries
-                    for await (i, v) in group { out[i].variants = v }
-                    return out
+                    guard gen == searchGeneration else { return }
+                    let known = Set(entries.map(\.id))
+                    entries += withVariants.filter { !$0.variants.isEmpty && !known.contains($0.id) }
+                    nextOffset = offset + page.entries.count
+                    total = page.total
+                    canLoadMore = nextOffset < total && !page.entries.isEmpty
+                } catch {
+                    guard gen == searchGeneration else { return }
+                    searchError = Self.describe(error)
+                    return
                 }
-                guard gen == searchGeneration else { return }
-                let known = Set(entries.map(\.id))
-                entries += withVariants.filter { !$0.variants.isEmpty && !known.contains($0.id) }
-                nextOffset = offset + page.entries.count
-                total = page.total
-                canLoadMore = nextOffset < total && !page.entries.isEmpty
-            } catch {
-                guard gen == searchGeneration else { return }
-                searchError = Self.describe(error)
-            }
+                pages += 1
+                if visibleEntries.count > visibleBefore { return }
+            } while canLoadMore && pages < maxEmptyPages && !Task.isCancelled
         }
     }
 
@@ -132,27 +151,39 @@ public final class ThemeStore {
 
     /// The themes of a catalog entry: installed ones if it is installed, otherwise downloaded on demand.
     public func themes(for e: CatalogEntry) -> [Theme]? {
-        if let m = installed.first(where: { $0.id == e.id }) {
-            let t = m.variants.compactMap { library.theme(named: $0.label) }
+        if installed.contains(where: { $0.id == e.id }) {
+            let t = library.themes(inPackage: e.id)
             if !t.isEmpty { return t }
         }
         return previews[e.id]
     }
 
     /// Downloads (or reuses) an entry's package and loads its themes for previewing.
+    ///
+    /// A failure is not permanent: it is reported through `previewErrors`, and the next call after
+    /// `previewRetryInterval` tries again (with a fresh download, as a bad cached file is deleted).
     @discardableResult
     public func loadPreview(_ e: CatalogEntry) async -> [Theme]? {
         if let t = themes(for: e) { return t }
-        if previewErrors[e.id] != nil { return nil }
+        if previewTasks[e.id] == nil, let failed = previewFailedAt[e.id] {
+            if Date().timeIntervalSince(failed) < previewRetryInterval { return nil }
+            previewFailedAt[e.id] = nil
+            previewErrors[e.id] = nil
+        }
         let task = previewTasks[e.id] ?? Task { [client, cacheDirectory, downloads] in
-            let file = cacheDirectory.appendingPathComponent("\(e.id)-\(e.version).vsix")
+            let file = try Self.cacheFile(for: e, in: cacheDirectory)
             if !FileManager.default.fileExists(atPath: file.path) {
                 await downloads.acquire()
                 defer { Task { await downloads.release() } }
-                try await client.download(e.downloadURL, to: file)
+                try await client.download(e.downloadURL, to: file, sha256URL: e.sha256URL)
             }
             return try await Task.detached(priority: .userInitiated) {
-                let ext = try ThemeExtension.open(vsix: file)
+                let ext: ThemeExtension
+                do { ext = try ThemeExtension.open(vsix: file) } catch {
+                    // A corrupt cached package: drop it so the next attempt downloads it again.
+                    try? FileManager.default.removeItem(at: file)
+                    throw error
+                }
                 let themes = ext.variants.compactMap { try? ext.theme($0) }
                 if themes.isEmpty { throw StoreError.notAThemePackage }
                 return themes
@@ -162,9 +193,11 @@ public final class ThemeStore {
         do {
             let t = try await task.value
             previews[e.id] = t
+            previewTasks[e.id] = nil
             return t
         } catch {
             previewErrors[e.id] = Self.describe(error)
+            previewFailedAt[e.id] = Date()
             previewTasks[e.id] = nil
             return nil
         }
@@ -177,13 +210,18 @@ public final class ThemeStore {
     public func install(_ e: CatalogEntry) async throws -> ThemePackageManifest {
         busy.insert(e.id)
         defer { busy.remove(e.id) }
-        let file = cacheDirectory.appendingPathComponent("\(e.id)-\(e.version).vsix")
+        let file = try Self.cacheFile(for: e, in: cacheDirectory)
         if !FileManager.default.fileExists(atPath: file.path) {
-            try await client.download(e.downloadURL, to: file)
+            try await client.download(e.downloadURL, to: file, sha256URL: e.sha256URL)
         }
         let library = self.library
         let m = try await Task.detached(priority: .userInitiated) {
-            try library.install(try ThemeExtension.open(vsix: file), source: "open-vsx")
+            let ext: ThemeExtension
+            do { ext = try ThemeExtension.open(vsix: file) } catch {
+                try? FileManager.default.removeItem(at: file)   // corrupt cache entry
+                throw error
+            }
+            return try library.install(ext, source: "open-vsx")
         }.value
         latestVersions[m.id] = m.version
         refreshInstalled()
@@ -240,6 +278,22 @@ public final class ThemeStore {
         installed = library.installedPackages
         looseFiles = library.looseThemeFiles
         revision += 1
+    }
+
+    /// Where an entry's `.vsix` is cached: `<cache>/<namespace>.<name>-<version>.vsix`.
+    /// The coordinates come from the registry, so they are validated (plain identifiers, no `/` or
+    /// `..`) and the result is checked to stay directly inside the cache directory.
+    nonisolated static func cacheFile(for e: CatalogEntry, in cacheDirectory: URL) throws -> URL {
+        guard OpenVSXClient.isSafe(namespace: e.namespace, name: e.name, version: e.version) else {
+            throw StoreError.badResponse("Open VSX returned an invalid extension id")
+        }
+        let dir = cacheDirectory.standardizedFileURL
+        let file = dir.appendingPathComponent("\(e.namespace).\(e.name)-\(e.version).vsix", isDirectory: false)
+            .standardizedFileURL
+        guard file.deletingLastPathComponent().path == dir.path else {
+            throw StoreError.badResponse("Open VSX returned an invalid extension id")
+        }
+        return file
     }
 
     static func describe(_ error: any Error) -> String {

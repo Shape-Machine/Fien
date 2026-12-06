@@ -71,8 +71,15 @@ public final class ProjectSearchModel {
         s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
-    /// Starts a new search, cancelling any running one.
+    /// Starts a new search from the input fields, cancelling any running one.
     public func run() {
+        lastReplaceStatus = nil
+        lastReplaceFailures = []
+        run(options: query.isEmpty ? nil : makeOptions())
+    }
+
+    /// Starts a new search with explicit options (nil or an empty pattern clears the results).
+    private func run(options: SearchOptions?) {
         cancel()
         generation += 1
         let gen = generation
@@ -80,13 +87,12 @@ public final class ProjectSearchModel {
         matchCount = 0
         isCapped = false
         errorText = nil
-        guard !query.isEmpty else { summary = ""; lastOptions = nil; return }
+        guard let options, !options.pattern.isEmpty else { summary = ""; lastOptions = nil; return }
         let roots = workspace.folderURLs
         guard !roots.isEmpty else {
             summary = "Open a folder to search the project"
             return
         }
-        let options = makeOptions()
         lastOptions = options
         let overrides = workspace.searchOverrides
         let stream = MultiRootSearch(roots: roots, options: options).run(overrides: overrides)
@@ -147,10 +153,22 @@ public final class ProjectSearchModel {
     private func merge(_ batch: [FileSearchResult]) {
         guard !batch.isEmpty else { return }
         var all = results
-        all.append(contentsOf: batch)
-        all.sort { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
+        Self.insertSorted(batch, into: &all)
         results = all
         matchCount += batch.reduce(0) { $0 + $1.matches.count }
+    }
+
+    /// Inserts each result at its sorted position (binary search): O(k log n) comparisons per
+    /// flush instead of re-sorting every result already shown.
+    nonisolated static func insertSorted(_ batch: [FileSearchResult], into all: inout [FileSearchResult]) {
+        for r in batch {
+            var lo = 0, hi = all.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if all[mid].relativePath.localizedStandardCompare(r.relativePath) != .orderedDescending { lo = mid + 1 } else { hi = mid }
+            }
+            all.insert(r, at: lo)
+        }
     }
 
     private func makeSummary(elapsed: Duration) -> String {
@@ -178,17 +196,44 @@ public final class ProjectSearchModel {
     /// Counts for the replace-all confirmation (based on the displayed results).
     public var replaceSummary: String {
         let base = Self.resultsText(matchCount, files: results.count)
-        return isCapped ? "\(base) shown (more may be replaced)" : base
+        return isCapped || isSearching ? "\(base) shown (more may be replaced)" : base
     }
+
+    /// Replace All is only offered for a finished search with results: it replaces what
+    /// `lastOptions` finds, not whatever is typed in the query field now.
+    public var canReplaceAll: Bool {
+        lastOptions != nil && !results.isEmpty && !isSearching
+    }
+
+    /// The search that Replace All will run, e.g. `“foo\(bar)” (regex, match case)`.
+    public var replacePatternDescription: String {
+        guard let o = lastOptions else { return "" }
+        var flags: [String] = []
+        if o.isRegex { flags.append("regex") }
+        if o.caseSensitive { flags.append("match case") }
+        if o.wholeWord { flags.append("whole word") }
+        let quoted = "“\(o.pattern)”"
+        return flags.isEmpty ? quoted : "\(quoted) (\(flags.joined(separator: ", ")))"
+    }
+
+    /// Full text for the Replace All confirmation.
+    public var replaceConfirmationMessage: String {
+        "Replace \(replacePatternDescription) — \(replaceSummary) — with “\(replacement)”? Open files are changed in the editor (undoable, left unsaved); other files are rewritten on disk. UTF-16 files that aren’t open are skipped."
+    }
+
+    /// Files left untouched by the last replace-all because they are UTF-16 on disk (and not
+    /// open in an editor): rewriting them as UTF-8 would silently change their encoding.
+    public private(set) var lastReplaceSkippedFiles: Int = 0
 
     /// Replaces every match in the project. Files open in an editor are edited through their
     /// `Editor` (one undoable transaction each, left unsaved); other files are rewritten on disk.
     /// Returns the number of replacements. Searches again afterwards.
     public func replaceAll() async throws -> Int {
-        cancel()
         let roots = workspace.folderURLs
-        guard !query.isEmpty, !roots.isEmpty else { return 0 }
-        let options = makeOptions()
+        // Replace what the results on screen (and the confirmation) were built from, not
+        // whatever has been typed into the fields since.
+        guard let options = lastOptions, !options.pattern.isEmpty, !roots.isEmpty else { return 0 }
+        cancel()
         let replacementText = replacement
         let overrides = workspace.searchOverrides
         let search = MultiRootSearch(roots: roots, options: options)
@@ -196,13 +241,17 @@ public final class ProjectSearchModel {
         let found = try await Task.detached(priority: .userInitiated) {
             try search.search(overrides: overrides)
         }.value
-        let regex = try ProjectReplaceEngine.regex(for: options)
 
         var total = 0
         var skip = Set<URL>()
         var diskFiles: [URL] = []
-        for r in found {
+        var seen = Set<URL>()
+        var skippedUTF16 = 0
+        var editorFiles = 0
+        // Nested roots can list one file twice; replace each file once.
+        for r in MultiRootSearch.deduplicated(found) {
             let url = r.url.standardizedFileURL
+            guard seen.insert(url).inserted else { continue }
             if let doc = workspace.document(for: url) {
                 // Large mmap'd documents that are clean are rewritten on disk (and reload);
                 // dirty large documents are skipped to avoid clobbering unsaved edits.
@@ -212,21 +261,51 @@ public final class ProjectSearchModel {
                     continue
                 }
                 skip.insert(url)
-                total += ProjectReplaceEngine.replace(in: doc.editor, regex: regex, options: options, template: replacementText)
+                let n = try ProjectReplaceEngine.replace(in: doc.editor, options: options, template: replacementText)
+                total += n
+                if n > 0 { editorFiles += 1 }
+            } else if r.isTranscodedUTF16 {
+                skippedUTF16 += 1
             } else {
                 diskFiles.append(url)
             }
         }
+        lastReplaceSkippedFiles = skippedUTF16
+        var disk = SearchReplace.Summary()
         if !diskFiles.isEmpty {
             let files = diskFiles
             let skipped = skip
-            total += try await Task.detached(priority: .userInitiated) {
-                try SearchReplace.replaceInFiles(files, options: options, with: replacementText, skip: skipped)
+            disk = try await Task.detached(priority: .userInitiated) {
+                try SearchReplace.replaceFiles(files, options: options, with: replacementText, skip: skipped, roots: roots)
             }.value
+            total += disk.replacements
             workspace.checkExternalChanges()
         }
-        run()
+        let changedFiles = editorFiles + disk.replacedFiles.count
+        lastReplaceFailures = disk.failures
+        lastReplaceStatus = Self.replaceStatusText(replacements: total, files: changedFiles, failures: disk.failures.count)
+        // Refresh with the search that was replaced, not whatever the fields hold now.
+        run(options: options)
         return total
+    }
+
+    /// Outcome of the last Replace All, e.g. "Replaced 12 in 4 files; 2 files failed" (nil
+    /// until one runs; cleared by the next search started from the fields).
+    public private(set) var lastReplaceStatus: String?
+    /// Files the last Replace All could not change, with reasons.
+    public private(set) var lastReplaceFailures: [SearchReplace.Failure] = []
+
+    /// One line per failed file ("path — reason"), for a tooltip or details sheet.
+    public var lastReplaceFailureDetails: String {
+        lastReplaceFailures.map { f in
+            "\(workspace.displayPath(for: f.url)) — \(f.reason)"
+        }.joined(separator: "\n")
+    }
+
+    static func replaceStatusText(replacements: Int, files: Int, failures: Int) -> String {
+        var s = "Replaced \(replacements.formatted()) in \(files.formatted()) \(files == 1 ? "file" : "files")"
+        if failures > 0 { s += "; \(failures.formatted()) \(failures == 1 ? "file" : "files") failed" }
+        return s
     }
 
     // MARK: Navigation
@@ -250,53 +329,17 @@ public final class ProjectSearchModel {
     }
 }
 
-/// Regex-based replacement inside an open editor, matching `SearchReplace` semantics.
+/// Replacement inside an open editor, using the same matcher as project search and on-disk
+/// replace (`SearchReplace.edits`), so open and closed files get exactly the replacements the
+/// results showed.
 enum ProjectReplaceEngine {
-    static func regex(for o: SearchOptions) throws -> NSRegularExpression {
-        var pattern = o.isRegex ? o.pattern : NSRegularExpression.escapedPattern(for: o.pattern)
-        if o.wholeWord { pattern = wholeWordPattern(pattern, literal: o.isRegex ? nil : o.pattern) }
-        var opts: NSRegularExpression.Options = [.anchorsMatchLines]
-        if !o.caseSensitive { opts.insert(.caseInsensitive) }
-        do {
-            return try NSRegularExpression(pattern: pattern, options: opts)
-        } catch {
-            throw SearchError.invalidRegex(pattern: o.pattern, message: error.localizedDescription)
-        }
-    }
-
-    /// Mirrors FienSearch's whole-word wrapping (a literal side is only constrained if its edge
-    /// character is a word character).
-    static func wholeWordPattern(_ pattern: String, literal: String?) -> String {
-        func isWord(_ c: Character?) -> Bool {
-            guard let c else { return false }
-            return c.isLetter || c.isNumber || c == "_"
-        }
-        let pre = literal == nil || isWord(literal!.first) ? "(?<!\\w)" : ""
-        let post = literal == nil || isWord(literal!.last) ? "(?!\\w)" : ""
-        return pre + "(?:" + pattern + ")" + post
-    }
-
     /// Applies all replacements as one transaction. Returns the count.
     @MainActor
-    static func replace(in editor: Editor, regex: NSRegularExpression, options: SearchOptions, template: String) -> Int {
+    static func replace(in editor: Editor, options: SearchOptions, template: String) throws -> Int {
         guard !editor.isReadOnly else { return 0 }
-        let text = editor.buffer.string
-        let ns = text as NSString
-        let matches = regex.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return 0 }
-        let tmpl = options.isRegex ? template : NSRegularExpression.escapedTemplate(for: template)
-        let utf8 = text.utf8
-        var edits: [TextEdit] = []
-        edits.reserveCapacity(matches.count)
-        for m in matches where m.range.length > 0 {
-            guard let r = Range(m.range, in: text) else { continue }
-            let lo = utf8.distance(from: utf8.startIndex, to: r.lowerBound)
-            let hi = lo + utf8.distance(from: r.lowerBound, to: r.upperBound)
-            let s = regex.replacementString(for: m, in: text, offset: 0, template: tmpl)
-            edits.append(TextEdit(range: lo..<hi, string: s))
-        }
-        guard !edits.isEmpty else { return 0 }
-        editor.transact(edits, kind: .other)
-        return edits.count
+        let found = try SearchReplace.edits(in: editor.buffer.string, options: options, with: template)
+        guard !found.isEmpty else { return 0 }
+        editor.transact(found.map { TextEdit(range: $0.range, string: $0.text) }, kind: .other)
+        return found.count
     }
 }

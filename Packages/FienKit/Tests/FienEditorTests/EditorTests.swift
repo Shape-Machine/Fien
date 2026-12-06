@@ -90,6 +90,12 @@ func render(_ e: Editor) -> String {
         #expect(render(e) == "[ab]\n[cd]\n[ef]")
     }
 
+    @Test func swapCaseWithMultiCharacterMappings() {
+        let e = make("[Straße ﬁ]")
+        e.transformCase(.swap)
+        #expect(e.buffer.string == "sTRASSE FI")
+    }
+
     @Test func toggleComment() {
         let e = make("  a|\n  b")
         e.selectAll()

@@ -242,6 +242,20 @@ public actor LSPConnection {
 
     // MARK: Lifecycle
 
+    deinit {
+        // Dropping a Process doesn't stop the child: never leave an orphaned server behind.
+        // SIGTERM first; if the server ignores it, escalate to SIGKILL after a short grace period.
+        // Non-blocking: the check runs later on a global queue.
+        if let p = process, p.isRunning {
+            p.terminate()
+            let pid = p.processIdentifier
+            nonisolated(unsafe) let proc = p
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                if proc.isRunning { kill(pid, SIGKILL) }
+            }
+        }
+    }
+
     public func start() throws {
         guard process == nil else { return }
         let p = Process()
@@ -308,7 +322,9 @@ public actor LSPConnection {
         p.terminate()
         let deadline = ContinuousClock.now + grace
         while p.isRunning && ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(20))
+            // A cancelled task makes `Task.sleep` throw immediately; don't spin until the deadline,
+            // escalate right away instead.
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
         }
         if p.isRunning { kill(p.processIdentifier, SIGKILL) }
     }
@@ -318,7 +334,7 @@ public actor LSPConnection {
         let deadline = ContinuousClock.now + timeout
         while ContinuousClock.now < deadline {
             if exitStatus != nil || process?.isRunning != true { return true }
-            try? await Task.sleep(for: .milliseconds(20))
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { break }
         }
         return exitStatus != nil || process?.isRunning != true
     }

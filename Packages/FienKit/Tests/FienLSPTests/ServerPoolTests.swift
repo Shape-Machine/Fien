@@ -112,6 +112,38 @@ struct ServerPoolTests {
         #expect(pool.stopCount == 1)
     }
 
+    /// Regression: a second caller waiting on an in-flight start must not get a client that was
+    /// stopped before it resumed (restart/stop during start).
+    @Test func waiterOnInFlightStartDoesNotGetStoppedClient() async throws {
+        let pool = makePool(grace: .seconds(30))
+        let key = ServerPoolKey(serverID: "s", root: root)
+        let w1 = FakeHolder(), w2 = FakeHolder()
+        let made = Box<[FakeServer]>([])
+        let start: @MainActor () async -> FakeServer? = {
+            try? await Task.sleep(for: .milliseconds(60))
+            let s = FakeServer()
+            made.mutate { $0.append(s) }
+            return s
+        }
+        let a = Task { @MainActor in await pool.client(for: key, holder: w1, start: start) }
+        try await Task.sleep(for: .milliseconds(10))
+        let b = Task { @MainActor in await pool.client(for: key, holder: w2, start: start) }
+        try await Task.sleep(for: .milliseconds(10))
+        await pool.restart(key)              // stop while the start is in flight
+        let (c1, c2) = await (a.value, b.value)
+        #expect(c1 == nil)
+        #expect(c2 == nil)
+        #expect(pool.startCount == 1)
+        #expect(await waitUntil { made.value.first?.stopped.value == true })  // not leaked
+        #expect(pool.existingClient(for: key) == nil)
+
+        // A later request starts a fresh, live server.
+        let c3 = try #require(await pool.client(for: key, holder: w2, start: start))
+        #expect(!c3.stopped.value)
+        #expect(pool.existingClient(for: key) === c3)
+        await pool.stopAll()
+    }
+
     @Test func reopenWithinGraceCancelsIdleShutdown() async throws {
         let pool = makePool(grace: .milliseconds(100))
         let key = ServerPoolKey(serverID: "s", root: root)

@@ -191,7 +191,19 @@ public final class Editor {
     /// If `selections` is nil, existing selections are mapped through the edits.
     public func transact(_ edits: [TextEdit], selections newSelections: SelectionSet? = nil, kind: EditKind = .other) {
         guard !isReadOnly else { NSSound.beepIfAvailable(); return }
-        let sorted = edits.filter { !($0.range.isEmpty && $0.text.isEmpty) }.sorted { $0.range.lowerBound > $1.range.lowerBound }
+        // Application order: descending offsets. Ties are broken deterministically so that edits
+        // sharing an offset land in the order given: a replacement starting at `p` is applied before
+        // insertions at `p` (they end up in front of it), and several insertions at one offset are
+        // applied last-first so the first one given ends up first in the text.
+        let sorted = edits.enumerated()
+            .filter { !($0.element.range.isEmpty && $0.element.text.isEmpty) }
+            .sorted { a, b in
+                let ra = a.element.range, rb = b.element.range
+                if ra.lowerBound != rb.lowerBound { return ra.lowerBound > rb.lowerBound }
+                if ra.upperBound != rb.upperBound { return ra.upperBound > rb.upperBound }
+                return a.offset > b.offset
+            }
+            .map(\.element)
         guard !sorted.isEmpty else {
             if let newSelections { setSelections(newSelections) }
             return
@@ -208,28 +220,27 @@ public final class Editor {
     private func apply(_ sortedDescending: [TextEdit], isUndoRedo: Bool) -> AppliedBatch {
         let old = buffer
         var changes: [BufferChange] = []
+        changes.reserveCapacity(sortedDescending.count)
         var batch = AppliedBatch(edits: [])
-        var minLine = Int.max, maxOldLine = 0
+        batch.edits.reserveCapacity(sortedDescending.count)
         for e in sortedDescending {
             let lo = max(0, min(e.range.lowerBound, buffer.length))
             let hi = max(lo, min(e.range.upperBound, buffer.length))
             let oldText = buffer.bytes(in: lo..<hi)
+            // One position lookup per edit: the end points follow from the texts themselves.
             let start = buffer.position(of: lo)
-            let oldEnd = buffer.position(of: hi)
+            let oldEnd = Editor.position(after: oldText, from: start)
             buffer.replace(lo..<hi, with: e.text)
-            let newEnd = buffer.position(of: lo + e.text.count)
+            let newEnd = Editor.position(after: e.text, from: start)
             changes.append(BufferChange(range: lo..<hi, newLength: e.text.count, start: start, oldEnd: oldEnd, newEnd: newEnd,
                                         oldText: oldText, newText: e.text))
             batch.edits.append((lo..<hi, oldText, e.text))
-            minLine = min(minLine, start.line)
-            if changes.count == 1 { maxOldLine = oldEnd.line }  // highest edit: old coordinates
         }
         version += 1
-        // Lines: edits are applied from the bottom up so the overall edited span is
-        // [minLine, maxOldLine] in old coordinates and [minLine, maxOldLine + totalDelta] in new.
-        let totalDelta = buffer.lineCount - old.lineCount
-        display.applyEdit(buffer: buffer, oldStartLine: minLine, oldEndLine: maxOldLine, newEndLine: maxOldLine + totalDelta)
         let change = EditorChange(oldBuffer: old, newBuffer: buffer, changes: changes, version: version, isUndoRedo: isUndoRedo)
+        // Folds and wrap rows are updated per edit (not over the hull of all edits), so carets far
+        // apart don't drop every fold between them or re-wrap every line in between.
+        display.apply(change)
         for o in changeObservers.values { o(change) }
         return batch
     }
@@ -260,10 +271,9 @@ public final class Editor {
 
     public func undo() {
         guard let group = undoStack.popLast() else { return }
+        // Each batch is reverted as one batch (one change notification, like redo).
         for batch in group.batches.reversed() {
-            // Inverse of a descending batch, applied in reverse (ascending) order.
-            let inverse = batch.edits.reversed().map { TextEdit(range: $0.range.lowerBound..<($0.range.lowerBound + $0.newText.count), text: $0.oldText) }
-            for e in inverse { _ = apply([e], isUndoRedo: true) }
+            _ = apply(Editor.inverse(of: batch), isUndoRedo: true)
         }
         redoStack.append(group)
         selections = group.selectionsBefore.clamped(to: buffer.length)
@@ -279,6 +289,32 @@ public final class Editor {
         undoStack.append(group)
         selections = group.selectionsAfter.clamped(to: buffer.length)
         for o in selectionObservers.values { o() }
+    }
+
+    /// Position reached by appending `text` at `start`.
+    static func position(after text: [UInt8], from start: TextPosition) -> TextPosition {
+        guard let lastNL = text.lastIndex(of: 10) else {
+            return TextPosition(line: start.line, column: start.column + text.count)
+        }
+        var lines = 0
+        for b in text where b == 10 { lines += 1 }
+        return TextPosition(line: start.line + lines, column: text.count - lastNL - 1)
+    }
+
+    /// The edits that revert `batch`, in application order (descending), in post-batch offsets.
+    /// `batch.edits` are in application order with pre-batch ranges; an edit's text is shifted in
+    /// the result by every edit applied after it (those all lie at or before it).
+    static func inverse(of batch: AppliedBatch) -> [TextEdit] {
+        let n = batch.edits.count
+        var out = [TextEdit](repeating: TextEdit(range: 0..<0, text: []), count: n)
+        var shift = 0
+        for i in stride(from: n - 1, through: 0, by: -1) {
+            let e = batch.edits[i]
+            let start = e.range.lowerBound + shift
+            out[i] = TextEdit(range: start..<(start + e.newText.count), text: e.oldText)
+            shift += e.newText.count - e.range.count
+        }
+        return out
     }
 
     // MARK: Offset mapping
@@ -309,13 +345,13 @@ public final class Editor {
     }
 
     public static func mapSelections(_ s: SelectionSet, through edits: [TextEdit]) -> SelectionSet {
-        s.map { sel in
+        let m = OffsetMapper(edits)
+        return s.map { sel in
             if sel.isEmpty {
-                let o = map(sel.head, through: edits)
-                return Selection(caret: o)
+                return Selection(caret: m.map(sel.head, stickToEnd: true))
             }
-            return Selection(anchor: map(sel.anchor, through: edits, stickToEnd: sel.anchor > sel.head),
-                             head: map(sel.head, through: edits, stickToEnd: sel.head > sel.anchor))
+            return Selection(anchor: m.map(sel.anchor, stickToEnd: sel.anchor > sel.head),
+                             head: m.map(sel.head, stickToEnd: sel.head > sel.anchor))
         }
     }
 
@@ -324,6 +360,52 @@ public final class Editor {
     public func lineBytes(_ line: Int) -> [UInt8] { buffer.lineBytes(line) }
     public func text(in range: Range<Int>) -> String { buffer.string(in: range) }
     public var selectedTexts: [String] { selections.all.map { buffer.string(in: $0.range) } }
+}
+
+/// `Editor.map` for many offsets: sorts the edits once and binary-searches each offset
+/// (O((e + s) log e) instead of O(e * s)). Same results as `Editor.map`.
+struct OffsetMapper {
+    private let los: [Int], his: [Int], lens: [Int]
+    /// prefix[k] = total length change of the first k edits (ascending order).
+    private let prefix: [Int]
+
+    init(_ edits: [TextEdit]) {
+        let sorted = edits.sorted {
+            $0.range.lowerBound != $1.range.lowerBound ? $0.range.lowerBound < $1.range.lowerBound : $0.range.upperBound < $1.range.upperBound
+        }
+        los = sorted.map(\.range.lowerBound)
+        his = sorted.map(\.range.upperBound)
+        lens = sorted.map(\.text.count)
+        var p = [0]
+        p.reserveCapacity(sorted.count + 1)
+        for e in sorted { p.append(p[p.count - 1] + e.text.count - e.range.count) }
+        prefix = p
+    }
+
+    func map(_ offset: Int, stickToEnd: Bool) -> Int {
+        let n = los.count
+        // Edits wholly before `offset` form a prefix of the ascending order.
+        var a = 0, b = n
+        while a < b {
+            let m = (a + b) / 2
+            if his[m] < offset || (his[m] == offset && los[m] < his[m]) { a = m + 1 } else { b = m }
+        }
+        var d = prefix[a]
+        var i = a
+        while i < n && los[i] == offset && his[i] == offset {
+            if stickToEnd { d += lens[i] }
+            i += 1
+        }
+        if i < n && los[i] < offset && offset < his[i] {
+            // Inside a replaced range: the end of the replacement. Like `Editor.map`, insertions at
+            // the range's start aren't counted.
+            var j = i
+            var before = prefix[i]
+            while j > 0 && los[j - 1] == los[i] && his[j - 1] == los[i] { before -= lens[j - 1]; j -= 1 }
+            return los[i] + lens[i] + before
+        }
+        return offset + d
+    }
 }
 
 extension NSSound {

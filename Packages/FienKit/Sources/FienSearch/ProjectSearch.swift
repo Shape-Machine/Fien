@@ -68,6 +68,10 @@ public struct FileSearchResult: Sendable {
     public let url: URL
     public let relativePath: String
     public let matches: [LineMatch]
+    /// The file on disk is UTF-16 and was searched as transcoded UTF-8 (BOM dropped), so the
+    /// offsets in `matches` refer to that UTF-8 text (as an editor buffer would hold it), not to
+    /// the bytes on disk. Bulk on-disk replace skips these files.
+    public var isTranscodedUTF16: Bool = false
 }
 
 public enum SearchError: Error, Sendable, Equatable {
@@ -153,17 +157,19 @@ public struct ProjectSearch: Sendable {
             }
             let path = f.absolutePath
             let lineMatches: [LineMatch]
+            var transcoded = false
             if let text = overridesRef[path] {
                 var t = text
                 lineMatches = t.withUTF8 { matcher.search(UnsafeRawBufferPointer($0), skipBinary: false) }
             } else {
                 guard let buf = reader.read(path: f.path, maxSize: maxSize) else { return }
                 lineMatches = matcher.search(buf, skipBinary: false)
+                transcoded = reader.lastReadWasUTF16
             }
             if !lineMatches.isEmpty, !cancel.isCancelled {
                 emit(FileSearchResult(
                     url: URL(filePath: path, directoryHint: .notDirectory),
-                    relativePath: f.relativePath, matches: lineMatches))
+                    relativePath: f.relativePath, matches: lineMatches, isTranscodedUTF16: transcoded))
             }
         }
 
@@ -225,9 +231,15 @@ struct FileReader: @unchecked Sendable {
         buffer = nil
     }
 
+    /// True if the last successful `read` returned UTF-16 text transcoded to UTF-8.
+    private(set) var lastReadWasUTF16 = false
+
     /// Reads a whole file. With `skipBinary`, the first 8 KB is read first and the file is
-    /// rejected (nil) without reading the rest if it contains a NUL byte.
+    /// rejected (nil) without reading the rest if it contains a NUL byte — unless it looks like
+    /// UTF-16 (a BOM, or ASCII text with NULs at alternating positions), in which case the whole
+    /// file is transcoded to UTF-8 (BOM dropped) and `lastReadWasUTF16` is set.
     mutating func read(path: [UInt8], maxSize: Int, skipBinary: Bool = true) -> UnsafeRawBufferPointer? {
+        lastReadWasUTF16 = false
         var cpath = path
         cpath.append(0)
         let fd = cpath.withUnsafeBufferPointer {
@@ -247,13 +259,73 @@ struct FileReader: @unchecked Sendable {
         let probe = skipBinary ? min(size, 8192) : size
         var got = readFully(fd, buffer!, probe)
         if got < 0 { return nil }
-        if skipBinary, memchr(buffer!, 0, got) != nil { return nil }
+        var utf16: Bool? = nil   // big-endian?
+        if skipBinary {
+            let head = UnsafeRawBufferPointer(start: buffer, count: got)
+            if got >= 2, (head[0] == 0xFF && head[1] == 0xFE) || (head[0] == 0xFE && head[1] == 0xFF) {
+                utf16 = head[0] == 0xFE
+            } else if memchr(buffer!, 0, got) != nil {
+                guard let be = Self.utf16Encoding(head) else { return nil }
+                utf16 = be
+            }
+        }
         if got == probe, probe < size {
             let more = readFully(fd, buffer! + got, size - got)
             if more < 0 { return nil }
             got += more
         }
-        return UnsafeRawBufferPointer(start: buffer, count: got)
+        if let bigEndian = utf16 { return transcodeUTF16(count: got, bigEndian: bigEndian) }
+        // A UTF-8 BOM is dropped (as the editor does when it opens the file), so every offset
+        // reported for this file refers to the same text the editor shows.
+        let head = UnsafeRawBufferPointer(start: buffer, count: got)
+        if got >= 3, head[0] == 0xEF, head[1] == 0xBB, head[2] == 0xBF {
+            if got == 3 { return nil }
+            return UnsafeRawBufferPointer(start: buffer! + 3, count: got - 3)
+        }
+        return head
+    }
+
+    /// nil if `b` (the start of a file) doesn't look like UTF-16; otherwise whether it is
+    /// big-endian. Same rules as the editor's encoding detection (FienBuffer), so the transcoded
+    /// text, and the match offsets in it, line up with the opened document.
+    static func utf16Encoding(_ b: UnsafeRawBufferPointer) -> Bool? {
+        if b.count >= 2 {
+            if b[0] == 0xFF, b[1] == 0xFE { return false }
+            if b[0] == 0xFE, b[1] == 0xFF { return true }
+        }
+        guard b.count >= 4 else { return nil }
+        if b.count >= 3, b[0] == 0xEF, b[1] == 0xBB, b[2] == 0xBF { return nil }
+        let n = min(b.count, 512)
+        var evenNul = 0, oddNul = 0
+        for i in 0..<n where b[i] == 0 { if i % 2 == 0 { evenNul += 1 } else { oddNul += 1 } }
+        let half = n / 2
+        if oddNul > half * 6 / 10 && evenNul < half / 10 { return false }
+        if evenNul > half * 6 / 10 && oddNul < half / 10 { return true }
+        return nil
+    }
+
+    /// Transcodes the first `count` bytes of the buffer from UTF-16 to UTF-8 in place.
+    private mutating func transcodeUTF16(count: Int, bigEndian: Bool) -> UnsafeRawBufferPointer? {
+        let src = buffer!.assumingMemoryBound(to: UInt8.self)
+        var units = [UInt16]()
+        units.reserveCapacity(count / 2)
+        var k = 0
+        while k + 1 < count {
+            let a = UInt16(src[k]), b = UInt16(src[k + 1])
+            units.append(bigEndian ? (a << 8 | b) : (b << 8 | a))
+            k += 2
+        }
+        let body = units.first == 0xFEFF ? units.dropFirst() : units[...]
+        let utf8 = Array(String(decoding: body, as: UTF16.self).utf8)
+        if utf8.count + 1 > capacity {
+            buffer?.deallocate()
+            capacity = max(utf8.count + 1, 256 * 1024)
+            buffer = UnsafeMutableRawPointer.allocate(byteCount: capacity, alignment: 16)
+        }
+        if utf8.isEmpty { return nil }
+        utf8.withUnsafeBytes { buffer!.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        lastReadWasUTF16 = true
+        return UnsafeRawBufferPointer(start: buffer, count: utf8.count)
     }
 
     private func readFully(_ fd: Int32, _ dst: UnsafeMutableRawPointer, _ count: Int) -> Int {
@@ -353,6 +425,8 @@ struct CompiledMatcher: @unchecked Sendable {
     /// Extracts the longest literal substring that every match of the regex must contain, or nil.
     /// Conservative: gives up on alternation, inline flags/lookaround and unusual escapes.
     static func requiredLiteral(_ pattern: String) -> String? {
+        // The prefilter runs the regex one line at a time, which can never match a newline.
+        if canMatchNewline(pattern) { return nil }
         let p = Array(pattern)
         var best: [Character] = []
         var run: [Character] = []
@@ -433,6 +507,39 @@ struct CompiledMatcher: @unchecked Sendable {
         return best.isEmpty ? nil : String(best)
     }
 
+    /// Conservatively true if some part of the regex could match a line break: `\n \r \s \R \v
+    /// \W \D \H \X`, a negated or escaped bracket class, a POSIX class, a literal line break,
+    /// or anything already too unusual to analyze (`\x`, `\u`, `\p`, `\Q`, inline flags, …).
+    static func canMatchNewline(_ pattern: String) -> Bool {
+        let p = Array(pattern)
+        var i = 0
+        var inClass = false
+        while i < p.count {
+            let c = p[i]
+            if c == "\n" || c == "\r" || c == "\r\n" { return true }
+            if c == "\\" {
+                guard i + 1 < p.count else { return false }
+                let e = p[i + 1]
+                if "nrsRvWDHXxuUpPNcQEe0123456789".contains(e) { return true }
+                if inClass, e.isLetter { return true }   // e.g. [\S\s] or [\w\W]
+                i += 2
+                continue
+            }
+            if inClass {
+                if c == "]" { inClass = false }
+                else if c == "[" { return true }       // POSIX/nested classes ([[:space:]])
+            } else if c == "[" {
+                inClass = true
+                if i + 1 < p.count, p[i + 1] == "^" { return true }
+                if i + 1 < p.count, p[i + 1] == "]" { i += 1 }  // "[]...]" literal bracket
+            } else if c == "(", i + 1 < p.count, p[i + 1] == "?" {
+                return true                             // (?s), (?x), lookaround: don't guess
+            }
+            i += 1
+        }
+        return false
+    }
+
     /// Finds all matches in `buf` and returns them grouped by line.
     func search(_ buf: UnsafeRawBufferPointer, skipBinary: Bool) -> [LineMatch] {
         let n = buf.count
@@ -440,6 +547,19 @@ struct CompiledMatcher: @unchecked Sendable {
         let base = buf.baseAddress!.assumingMemoryBound(to: UInt8.self)
         if skipBinary, memchr(base, 0, min(n, 8192)) != nil { return [] }
         let bytes = UnsafeBufferPointer(start: base, count: n)
+        let ranges = matchRanges(bytes)
+        if ranges.isEmpty { return [] }
+        return buildLineMatches(bytes, ranges)
+    }
+
+    /// Sorted, non-overlapping byte ranges of every non-empty match in `bytes`. This is the one
+    /// matching routine behind project search, on-disk replace and in-editor project replace, so
+    /// Replace All changes exactly the matches search shows. Zero-length matches are skipped.
+    /// With `expand`, it is also called for each regex match with the match and the string the
+    /// match's ranges refer to (for template expansion).
+    func matchRanges(_ bytes: UnsafeBufferPointer<UInt8>, expand: ((NSTextCheckingResult, String) -> Void)? = nil) -> [Range<Int>] {
+        let n = bytes.count
+        if n == 0 { return [] }
         var ranges: [Range<Int>] = []
         switch kind {
         case .literal(let finder):
@@ -467,16 +587,21 @@ struct CompiledMatcher: @unchecked Sendable {
                 while let hit = prefilter.find(bytes, from: pos) {
                     let ls = lineStart(bytes, hit)
                     let le = lineEnd(bytes, hit)
-                    regexLine(re, bytes, ls, le, into: &ranges)
+                    regexLine(re, bytes, ls, le, into: &ranges, expand: expand)
                     pos = le + 1
                     if pos >= n { break }
                 }
             } else {
-                regexWhole(re, bytes, into: &ranges)
+                regexWhole(re, bytes, into: &ranges, expand: expand)
             }
         }
-        if ranges.isEmpty { return [] }
-        return buildLineMatches(bytes, ranges)
+        return ranges
+    }
+
+    /// The regex behind a `.regex` matcher (nil for byte-level literal matching).
+    var regex: NSRegularExpression? {
+        if case .regex(let re, _) = kind { return re }
+        return nil
     }
 
     @inline(__always)
@@ -496,7 +621,8 @@ struct CompiledMatcher: @unchecked Sendable {
         return n
     }
 
-    func regexLine(_ re: NSRegularExpression, _ b: UnsafeBufferPointer<UInt8>, _ ls: Int, _ le: Int, into ranges: inout [Range<Int>]) {
+    func regexLine(_ re: NSRegularExpression, _ b: UnsafeBufferPointer<UInt8>, _ ls: Int, _ le: Int, into ranges: inout [Range<Int>],
+                   expand: ((NSTextCheckingResult, String) -> Void)? = nil) {
         var end = le
         if end > ls, b[end - 1] == 13 { end -= 1 }
         let line = UnsafeBufferPointer(rebasing: b[ls..<end])
@@ -504,22 +630,31 @@ struct CompiledMatcher: @unchecked Sendable {
         let ns = str as NSString
         var cursor = UTF16Cursor(line)
         re.enumerateMatches(in: str, options: [], range: NSRange(location: 0, length: ns.length)) { m, _, _ in
-            guard let r = m?.range, r.location != NSNotFound, r.length > 0 else { return }
+            guard let m, m.range.location != NSNotFound, m.range.length > 0 else { return }
+            let r = m.range
             let s = cursor.byteOffset(forUTF16: r.location)
             let e = cursor.byteOffset(forUTF16: r.location + r.length)
             ranges.append((ls + s)..<(ls + e))
+            expand?(m, str)
         }
     }
 
-    func regexWhole(_ re: NSRegularExpression, _ b: UnsafeBufferPointer<UInt8>, into ranges: inout [Range<Int>]) {
-        let ns: NSString = NSString(bytes: b.baseAddress!, length: b.count, encoding: NSUTF8StringEncoding)
+    func regexWhole(_ re: NSRegularExpression, _ b: UnsafeBufferPointer<UInt8>, into ranges: inout [Range<Int>],
+                    expand: ((NSTextCheckingResult, String) -> Void)? = nil) {
+        // NSString's UTF-8 decoder silently drops a leading BOM, which would shift every UTF-16
+        // offset by one against the bytes; decode such text without dropping anything.
+        let hasBOM = b.count >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF
+        let ns: NSString = (hasBOM ? nil : NSString(bytes: b.baseAddress!, length: b.count, encoding: NSUTF8StringEncoding))
             ?? (decodeText(b) as NSString)
+        let str = ns as String
         var cursor = UTF16Cursor(b)
-        re.enumerateMatches(in: ns as String, options: [], range: NSRange(location: 0, length: ns.length)) { m, _, _ in
-            guard let r = m?.range, r.location != NSNotFound, r.length > 0 else { return }
+        re.enumerateMatches(in: str, options: [], range: NSRange(location: 0, length: ns.length)) { m, _, _ in
+            guard let m, m.range.location != NSNotFound, m.range.length > 0 else { return }
+            let r = m.range
             let s = cursor.byteOffset(forUTF16: r.location)
             let e = cursor.byteOffset(forUTF16: r.location + r.length)
             ranges.append(s..<e)
+            expand?(m, str)
         }
     }
 
@@ -535,19 +670,23 @@ struct CompiledMatcher: @unchecked Sendable {
             let ls = lineStart(b, first.lowerBound)
             lineNo += countNewlines(b, counted, ls)
             counted = ls
-            var le = lineEnd(b, first.lowerBound)
-            if le > ls, b[le - 1] == 13 { le -= 1 }
+            let rawEnd = lineEnd(b, first.lowerBound)   // the "\n" (or the end of the text)
+            var le = rawEnd
+            if le > ls, b[le - 1] == 13 { le -= 1 }      // without a CR of CRLF
             var lineRanges: [Range<Int>] = []
-            while i < ranges.count, ranges[i].lowerBound <= le, ranges[i].lowerBound >= ls {
+            let startI = i
+            // Every range starting on this line, its terminator included (`\r` or `\n` of CRLF).
+            while i < ranges.count, ranges[i].lowerBound <= rawEnd, ranges[i].lowerBound >= ls {
                 let r = ranges[i]
                 if r.lowerBound < le || (r.lowerBound == le && lineRanges.isEmpty && r.isEmpty) {
                     lineRanges.append((r.lowerBound - ls)..<(min(r.upperBound, le) - ls))
-                } else if r.lowerBound == le && r.upperBound > le {
+                } else if r.upperBound > r.lowerBound, lineRanges.last != (le - ls)..<(le - ls) {
                     // A match starting at the line terminator: keep an empty marker at line end.
                     lineRanges.append((le - ls)..<(le - ls))
                 }
                 i += 1
             }
+            if i == startI { i += 1 }   // never stall on a range outside the line
             if lineRanges.isEmpty { continue }
             out.append(makeLineMatch(b, lineNo: lineNo, ls: ls, le: le, ranges: lineRanges))
             _ = n
@@ -793,7 +932,8 @@ public struct MultiRootSearch: Sendable {
 
     private func labeled(_ r: FileSearchResult, _ s: ProjectSearch) -> FileSearchResult {
         guard prefixes else { return r }
-        return FileSearchResult(url: r.url, relativePath: s.root.lastPathComponent + "/" + r.relativePath, matches: r.matches)
+        return FileSearchResult(url: r.url, relativePath: s.root.lastPathComponent + "/" + r.relativePath,
+                                matches: r.matches, isTranscodedUTF16: r.isTranscodedUTF16)
     }
 
     /// Streams results from every root in turn. A missing root is skipped unless it is the only one.
@@ -821,13 +961,45 @@ public struct MultiRootSearch: Sendable {
     }
 
     func execute(overrides: [URL: String], cancel: CancelFlag, emit: @escaping @Sendable (FileSearchResult) -> Void) throws {
-        for s in searches {
+        // Nested roots (`~/proj` and `~/proj/web`) would report the same file twice, and a
+        // replace-all would then rewrite it twice. A file is reported under the first root that
+        // finds it; the same file (by resolved absolute path) under another root is dropped.
+        let seen = Mutex<[String: Int]>([:])
+        let dedupe = searches.count > 1
+        for (index, s) in searches.enumerated() {
             if cancel.isCancelled { return }
             do {
-                try s.execute(overrides: overrides, cancel: cancel) { emit(labeled($0, s)) }
+                try s.execute(overrides: overrides, cancel: cancel) { r in
+                    if dedupe {
+                        let key = Self.identity(of: r.url)
+                        let fresh = seen.withLock { map -> Bool in
+                            if let owner = map[key] { return owner == index }
+                            map[key] = index
+                            return true
+                        }
+                        if !fresh { return }
+                    }
+                    emit(labeled(r, s))
+                }
             } catch SearchError.rootNotFound(let p) {
                 if searches.count == 1 { throw SearchError.rootNotFound(p) }
             }
         }
+    }
+
+    /// `results` with later entries for an already-listed file (same resolved absolute path)
+    /// removed, keeping order. Replace-all uses it as a second guard against double replacement.
+    public static func deduplicated(_ results: [FileSearchResult]) -> [FileSearchResult] {
+        var seen = Set<String>()
+        return results.filter { seen.insert(identity(of: $0.url)).inserted }
+    }
+
+    /// Standardized absolute path with symlinks resolved (falls back to the standardized path for
+    /// files that don't exist on disk, e.g. unsaved buffers).
+    static func identity(of url: URL) -> String {
+        let path = url.standardizedFileURL.path(percentEncoded: false)
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 }

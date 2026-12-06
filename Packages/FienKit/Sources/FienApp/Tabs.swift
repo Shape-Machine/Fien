@@ -25,7 +25,8 @@ struct TabActions {
         controller.focusEditor()
     }
 
-    func close(_ d: Document) { controller.closeTab(d, in: group) }
+    @discardableResult
+    func close(_ d: Document) -> Bool { controller.closeTab(d, in: group) }
 
     /// Drops a dragged tab before `target` (or at the end when nil).
     func drop(_ items: [String], before target: Document?) -> Bool {
@@ -42,10 +43,10 @@ struct TabActions {
     @ViewBuilder
     func menu(for d: Document) -> some View {
         Button("Close") { close(d) }
-        Button("Close Others") { for o in group.tabs where o.id != d.id { close(o) } }
+        Button("Close Others") { for o in group.tabs where o.id != d.id { guard close(o) else { break } } }  // stop on Cancel
         Button("Close Tabs After") {
             if let i = group.tabs.firstIndex(where: { $0.id == d.id }) {
-                for o in group.tabs.suffix(from: i + 1) { close(o) }
+                for o in group.tabs.suffix(from: i + 1) { guard close(o) else { break } }
             }
         }
         Divider()

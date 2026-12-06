@@ -369,6 +369,17 @@ import Testing
         #expect(store.settings(forLanguage: "markdown").wordWrap == .on)
     }
 
+    @Test func neverOverwritesASettingsFileThatIsntUTF8() async throws {
+        let url = try tempFile("settings.json")
+        // UTF-16 with comments, as another editor might save it.
+        let original = "// mine\n{ \"font_size\": 20 }\n".data(using: .utf16)!
+        try original.write(to: url)
+        let store = SettingsStore(fileURL: url)
+        store.update(\.tabSize, 2)
+        #expect(try Data(contentsOf: url) == original)
+        #expect(store.loadError?.contains("UTF-8") == true)
+    }
+
     @Test func reloadsOnExternalAtomicWriteAndKeepsLastGood() async throws {
         let url = try tempFile("settings.json")
         try Data(#"{ "font_size": 20 }"#.utf8).write(to: url)

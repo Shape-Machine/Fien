@@ -2,6 +2,7 @@ import Foundation
 import Observation
 import FienBuffer
 import FienEditor
+import FienSearch
 
 /// State and behaviour of the in-file find / replace bar.
 ///
@@ -172,8 +173,9 @@ public final class FindBarModel {
         }
         let r = matches[i]
         let q = findQuery
-        let regex = q.isRegex ? (try? InBufferSearch.makeRegex(q)) : nil
-        let newText = expand(template: replacement, matched: editor.text(in: r), query: q, regex: regex)
+        let newText = q.isRegex
+            ? regexReplacements(for: [r], query: q, buffer: editor.buffer, scope: inSelection ? scope : nil)[0]
+            : replacement
         let newBytes = Array(newText.utf8)
         let caret = r.lowerBound + newBytes.count
         editor.transact([TextEdit(range: r, text: newBytes)], selections: isScoped ? nil : SelectionSet(caret: caret), kind: .other)
@@ -197,15 +199,13 @@ public final class FindBarModel {
             return
         }
         guard !all.isEmpty else { return }
-        let regex = q.isRegex ? (try? InBufferSearch.makeRegex(q)) : nil
-        let literal = Array(replacement.utf8)
-        let buffer = editor.buffer
-        let edits: [TextEdit] = all.map { r in
-            if q.isRegex {
-                let s = expand(template: replacement, matched: buffer.string(in: r), query: q, regex: regex)
-                return TextEdit(range: r, string: s)
-            }
-            return TextEdit(range: r, text: literal)
+        let edits: [TextEdit]
+        if q.isRegex {
+            let texts = regexReplacements(for: all, query: q, buffer: editor.buffer, scope: scope)
+            edits = zip(all, texts).map { TextEdit(range: $0, string: $1) }
+        } else {
+            let literal = Array(replacement.utf8)
+            edits = all.map { TextEdit(range: $0, text: literal) }
         }
         editor.transact(edits, kind: .other)
         flush()
@@ -470,17 +470,38 @@ public final class FindBarModel {
 
     // MARK: Replacement templates
 
-    /// Expands `template` for one match. In regex mode `$0`, `$1`…, `\n` and `\t` are expanded;
-    /// in literal mode the template is inserted verbatim.
-    private func expand(template: String, matched: String, query q: FindQuery, regex: NSRegularExpression?) -> String {
-        guard q.isRegex else { return template }
-        let t = template.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t")
-        guard let regex else { return t }
-        let ns = matched as NSString
-        guard let m = regex.firstMatch(in: matched, range: NSRange(location: 0, length: ns.length)) else {
-            // Context-dependent patterns (lookbehind etc.) may not re-match in isolation.
-            return t
+    /// Regex-mode replacement text for each of `ranges` (sorted matches of `q`). Templates (`$0`,
+    /// `$1`…, `\n`, `\t`) are expanded against the match in its context: the regex runs over the
+    /// same text the search ran on (the whole buffer, or the scope range holding the match) with
+    /// transparent bounds, so lookbehind/lookahead/anchors behave as during the search. (Expanding
+    /// a match re-matched in isolation lost that context and inserted a literal `$1`.)
+    private func regexReplacements(for ranges: [Range<Int>], query q: FindQuery, buffer: TextBuffer, scope: [Range<Int>]?) -> [String] {
+        let t = replacement.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t")
+        guard let regex = try? InBufferSearch.makeRegex(q) else { return ranges.map { _ in t } }
+        let regions: [Range<Int>]
+        if let scope {
+            regions = scope.sorted { $0.lowerBound < $1.lowerBound }
+                .map { min($0.lowerBound, buffer.length)..<min($0.upperBound, buffer.length) }
+                .filter { !$0.isEmpty }
+        } else {
+            regions = [0..<buffer.length]
         }
-        return regex.replacementString(for: m, in: matched, offset: 0, template: t)
+        var out = [String?](repeating: nil, count: ranges.count)
+        var assigned = Set<Int>()
+        for region in regions {
+            let idx = ranges.indices.filter { !assigned.contains($0) && region.contains(ranges[$0].lowerBound) && ranges[$0].upperBound <= region.upperBound }
+            guard !idx.isEmpty else { continue }
+            let rel = idx.map { (ranges[$0].lowerBound - region.lowerBound)..<(ranges[$0].upperBound - region.lowerBound) }
+            let texts = RegexTemplate.expansions(regex: regex, text: buffer.bytes(in: region), matches: rel, template: t)
+            for (k, i) in idx.enumerated() { out[i] = texts[k]; assigned.insert(i) }
+        }
+        // Fallback (a match that no longer re-matches in place): expand it in isolation.
+        return out.enumerated().map { i, s in
+            if let s { return s }
+            let matched = buffer.string(in: ranges[i])
+            let ns = matched as NSString
+            guard let m = regex.firstMatch(in: matched, range: NSRange(location: 0, length: ns.length)) else { return t }
+            return regex.replacementString(for: m, in: matched, offset: 0, template: t)
+        }
     }
 }

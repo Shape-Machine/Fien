@@ -31,6 +31,8 @@ public final class Document: Identifiable {
     public private(set) var revision: Int = 0
     public private(set) var isDirty: Bool = false
     public var fileModificationDate: Date?
+    /// Identity of the file on disk when it was last loaded or saved (see `DiskStamp`).
+    @ObservationIgnored public private(set) var diskStamp: DiskStamp?
     public var fileSize: Int = 0
     @ObservationIgnored public private(set) var highlighter: SyntaxHighlighter?
     public var diagnostics: [DiagnosticMark] = []
@@ -60,8 +62,7 @@ public final class Document: Identifiable {
         self.isMapped = loaded.isMapped
         self.looksBinary = loaded.looksBinary
         self.fileSize = loaded.fileSize
-        let largeThreshold = Int(settings.largeFileThresholdMB * 1_048_576)
-        let large = loaded.fileSize >= largeThreshold || loaded.isMapped
+        let large = Document.isLarge(loaded, settings: settings)
         self.isLargeFile = large
         let editor = Editor(buffer: loaded.buffer, language: lang, config: Document.editorConfig(settings.resolved(forLanguage: lang.id)))
         editor.isLargeFile = large
@@ -72,7 +73,7 @@ public final class Document: Identifiable {
             if guess.insertSpaces { c.tabSize = guess.tabSize }
             editor.config = c
         }
-        if let url { fileModificationDate = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date }
+        if url != nil { recordDiskState() }
         setupHighlighter(settings: settings)
         observer = editor.observeChanges { [weak self] change in self?.didChange(change) }
     }
@@ -199,17 +200,26 @@ public final class Document: Identifiable {
             let lang = Document.detectLanguage(path: target.path, buffer: editor.buffer, associations: fileAssociations)
             if lang.id != language.id { language = lang; editor.language = lang }
         }
-        fileModificationDate = (try? FileManager.default.attributesOfItem(atPath: target.path))?[.modificationDate] as? Date
+        recordDiskState()
         editor.markSaved()
         restoredFromHotExit = false
         refreshDirtyState()
     }
 
-    /// Whether the file on disk changed since we loaded/saved it.
+    /// Whether the file on disk changed since we loaded/saved it: its modification time moved
+    /// (either way: `rsync -a` and `cp -p` carry an older time over), its size changed, or it was
+    /// replaced by another file (different inode or device).
     public func diskChangedExternally() -> Bool {
-        guard let url, let known = fileModificationDate else { return false }
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path), let m = attrs[.modificationDate] as? Date else { return false }
-        return m.timeIntervalSince(known) > 0.001
+        guard let url, let known = diskStamp, let now = DiskStamp(path: url.path) else { return false }
+        return now != known
+    }
+
+    /// Takes the file's current state on disk as the known one (after loading or saving it, or
+    /// when the user chose to keep their version of an externally changed file).
+    public func recordDiskState() {
+        guard let url else { diskStamp = nil; fileModificationDate = nil; return }
+        diskStamp = DiskStamp(path: url.path)
+        fileModificationDate = diskStamp?.modificationDate
     }
 
     public var existsOnDisk: Bool { url.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
@@ -225,11 +235,31 @@ public final class Document: Identifiable {
             editor.replaceAll(with: loaded.buffer.string)
             editor.setSelections(sel.clamped(to: editor.buffer.length))
         }
-        encoding = loaded.encoding
-        lineEnding = loaded.lineEnding
-        fileModificationDate = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        let wasLarge = isLargeFile
+        adoptLoadState(loaded, settings: settings)
+        if isLargeFile != wasLarge { setupHighlighter(settings: settings) }
+        recordDiskState()
         editor.markSaved()
         refreshDirtyState()
+    }
+
+    /// Takes over everything a fresh load decides, exactly as `init` does: a mapped buffer holds
+    /// raw bytes (saved with `rawLineEndings`), an in-memory one holds normalized `\n` text
+    /// (converted to `lineEnding` on save). Keeping a stale `isMapped` after a reload would
+    /// double or drop the CRs of a CRLF file on the next save.
+    private func adoptLoadState(_ loaded: LoadedText, settings: Settings) {
+        encoding = loaded.encoding
+        lineEnding = loaded.lineEnding
+        isMapped = loaded.isMapped
+        looksBinary = loaded.looksBinary
+        fileSize = loaded.fileSize
+        let large = Document.isLarge(loaded, settings: settings)
+        isLargeFile = large
+        editor.isLargeFile = large
+    }
+
+    static func isLarge(_ loaded: LoadedText, settings: Settings) -> Bool {
+        loaded.fileSize >= Int(settings.largeFileThresholdMB * 1_048_576) || loaded.isMapped
     }
 
     /// Re-decodes the file with a different encoding (discarding unsaved changes).
@@ -237,14 +267,18 @@ public final class Document: Identifiable {
         guard let url else { encoding = enc; return }
         let loaded = try TextBuffer.load(contentsOf: url, options: LoadOptions(mapThreshold: Int(settings.largeFileThresholdMB * 1_048_576), forcedEncoding: enc))
         editor.resetBuffer(loaded.buffer)
-        encoding = loaded.encoding
-        lineEnding = loaded.lineEnding
+        adoptLoadState(loaded, settings: settings)
+        recordDiskState()
+        editor.markSaved()
         setupHighlighter(settings: settings)
         refreshDirtyState()
     }
 
     /// Restores unsaved content (hot exit).
     public func restoreContent(_ text: String) {
+        // The text now lives in memory (backups hold normalized text), so it is no longer a
+        // mapped file: it gets backed up again, and saving converts line endings as usual.
+        isMapped = false
         editor.resetBuffer(TextBuffer(text))
         editor.markDirtyUnknown()
         restoredFromHotExit = true
@@ -270,5 +304,37 @@ public final class Document: Identifiable {
     public func rename(to newURL: URL) {
         url = newURL
         revision += 1
+    }
+}
+
+/// What identifies a version of a file on disk: modification time (nanoseconds), size, and the
+/// file's identity (device and inode), so a same-size replacement with an older time
+/// (`rsync -a`, `cp -p`, `git checkout` of an old blob via rename) is still noticed.
+public struct DiskStamp: Sendable, Equatable {
+    public var modificationSeconds: Int64
+    public var modificationNanoseconds: Int64
+    public var size: Int64
+    public var device: Int64
+    public var inode: UInt64
+
+    public init(modificationSeconds: Int64, modificationNanoseconds: Int64, size: Int64, device: Int64, inode: UInt64) {
+        self.modificationSeconds = modificationSeconds
+        self.modificationNanoseconds = modificationNanoseconds
+        self.size = size
+        self.device = device
+        self.inode = inode
+    }
+
+    /// The stamp of the file at `path` (following symlinks, like reading it does); nil when it
+    /// can't be read.
+    public init?(path: String) {
+        var st = stat()
+        guard stat(path, &st) == 0 else { return nil }
+        self.init(modificationSeconds: Int64(st.st_mtimespec.tv_sec), modificationNanoseconds: Int64(st.st_mtimespec.tv_nsec),
+                  size: Int64(st.st_size), device: Int64(st.st_dev), inode: UInt64(st.st_ino))
+    }
+
+    public var modificationDate: Date {
+        Date(timeIntervalSince1970: TimeInterval(modificationSeconds) + TimeInterval(modificationNanoseconds) / 1e9)
     }
 }

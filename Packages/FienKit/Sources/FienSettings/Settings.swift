@@ -97,6 +97,8 @@ public struct Settings: Sendable, Hashable {
     // Prose
     public var spellCheck: Bool = true
     public var markdownPreviewFontSize: Double = 15
+    /// Load http(s) images in the Markdown preview (off so untrusted READMEs can't track you).
+    public var markdownPreviewRemoteImages: Bool = false
     // Terminal
     public var terminalShell: String = ""       // "" = $SHELL
     public var terminalFontSize: Double = 12
@@ -119,18 +121,36 @@ public struct Settings: Sendable, Hashable {
     public init() {}
 
     /// Builds settings from a decoded JSON object.
-    public init(json: [String: JSONValue]) {
+    ///
+    /// Language blocks are merged deterministically: multi-language blocks (`"[a, b]"`) first,
+    /// then single-language blocks (`"[a]"`), so a single-language block always wins over a
+    /// shared one. Among blocks of the same kind the later one in the file wins (`keyOrder`, the
+    /// file's top-level keys in document order); keys missing from `keyOrder` sort by name first.
+    public init(json: [String: JSONValue], keyOrder: [String] = []) {
         self.init()
+        var blocks: [(key: String, ids: [String], block: [String: JSONValue])] = []
         for (key, value) in json {
             if key.hasPrefix("["), key.hasSuffix("]") {
                 guard case .object(let block) = value else { unknownKeys[key] = value; continue }
-                for id in Self.languageIDs(inOverrideKey: key) {
-                    languageOverrides[id, default: [:]].merge(block) { _, new in new }
-                }
+                blocks.append((key, Self.languageIDs(inOverrideKey: key), block))
             } else if let field = Self.fieldsByKey[key] {
                 _ = field.set(&self, value)   // wrong-typed values are ignored
             } else {
                 unknownKeys[key] = value
+            }
+        }
+        var position: [String: Int] = [:]
+        for (i, k) in keyOrder.enumerated() { position[k] = i }   // the last occurrence counts
+        blocks.sort { a, b in
+            let aMulti = a.ids.count > 1, bMulti = b.ids.count > 1
+            if aMulti != bMulti { return aMulti }
+            let pa = position[a.key] ?? -1, pb = position[b.key] ?? -1
+            if pa != pb { return pa < pb }
+            return a.key < b.key
+        }
+        for b in blocks {
+            for id in b.ids {
+                languageOverrides[id, default: [:]].merge(b.block) { _, new in new }
             }
         }
     }
@@ -243,6 +263,7 @@ public struct Settings: Sendable, Hashable {
         field("file_associations", \.fileAssociations),
         field("spell_check", \.spellCheck),
         field("markdown_preview_font_size", \.markdownPreviewFontSize),
+        field("markdown_preview_remote_images", \.markdownPreviewRemoteImages),
         field("terminal_shell", \.terminalShell),
         field("terminal_font_size", \.terminalFontSize),
         field("large_file_threshold_mb", \.largeFileThresholdMB),
@@ -287,7 +308,8 @@ extension Settings: Codable {
     public static func parse(_ data: Data) throws -> Settings {
         let value = try JSONC.parseValue(data)
         guard case .object(let dict) = value else { throw JSONCError("Settings file must contain a JSON object") }
-        return Settings(json: dict)
+        let order = String(data: data, encoding: .utf8).flatMap { JSONCEditor.scan($0) }?.members.map(\.key) ?? []
+        return Settings(json: dict, keyOrder: order)
     }
 }
 

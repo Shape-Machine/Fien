@@ -255,8 +255,11 @@ struct SidebarView: View {
         let name = renameText.trimmingCharacters(in: .whitespaces)
         guard !name.isEmpty, name != node.name else { return }
         do {
+            let old = node.url
             let dest = try tree.rename(node, to: name)
-            if let d = controller.workspace.document(for: node.url) { d.rename(to: dest) }
+            // A renamed folder moves every open file under it: retarget them in all windows.
+            for w in controller.app.windows { w.documentsMoved(from: old, to: dest) }
+            controller.app.scheduleSessionSave()
         } catch { controller.app.alert("Couldn’t rename", error.localizedDescription) }
     }
 

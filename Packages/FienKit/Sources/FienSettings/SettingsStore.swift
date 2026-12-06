@@ -64,7 +64,9 @@ public final class SettingsStore {
     }
 
     /// Sets a value and writes it to the file, replacing only that top-level key's value text (or
-    /// inserting the key before the final `}`). Updates `settings` immediately.
+    /// inserting the key before the final `}`). Updates `settings` once the file was written; if the
+    /// write is refused (unreadable or non-UTF-8 file, IO error) `settings` is left unchanged and
+    /// `loadError` says why.
     public func update<V>(_ keyPath: WritableKeyPath<Settings, V>, _ value: V) {
         var copy = settings
         copy[keyPath: keyPath] = value
@@ -72,25 +74,55 @@ public final class SettingsStore {
             settings = copy   // not a persisted key path
             return
         }
+        guard write(json, forKey: key) else { return }
         settings = copy
-        write(json, forKey: key)
     }
 
     /// Writes a raw value for a top-level key (also usable for unknown or `"[lang]"` keys).
+    /// If the write is refused, the specific `loadError` from the write is kept.
     public func setRawValue(_ value: JSONValue, forKey key: String) {
-        write(value, forKey: key)
+        guard write(value, forKey: key) else { return }
         reload()
     }
 
-    private func write(_ value: JSONValue, forKey key: String) {
+    /// Writes `data` atomically to the file `url` resolves to: a symlinked settings.json (e.g.
+    /// into a dotfiles repo) stays a symlink and its target is updated, instead of the link being
+    /// replaced by a regular file. The target's POSIX permissions are kept.
+    nonisolated static func writeThroughSymlinks(_ data: Data, to url: URL) throws {
+        let target = url.resolvingSymlinksInPath()
+        let fm = FileManager.default
+        let perms = (try? fm.attributesOfItem(atPath: target.path))?[.posixPermissions]
+        try data.write(to: target, options: .atomic)
+        if let perms { try? fm.setAttributes([.posixPermissions: perms], ofItemAtPath: target.path) }
+    }
+
+    /// Returns false (and sets `loadError`) if the file was not written.
+    @discardableResult
+    private func write(_ value: JSONValue, forKey key: String) -> Bool {
         do {
-            let text = (try? String(contentsOf: fileURL, encoding: .utf8)) ?? ""
+            // A missing file starts empty; a file that can't be read as UTF-8 is never replaced.
+            let text: String
+            if let data = FileManager.default.contents(atPath: fileURL.path) {
+                guard let s = String(data: data, encoding: .utf8) else {
+                    loadError = "settings.json isn’t valid UTF-8 text, so it wasn’t changed. Fix or re-save it as UTF-8."
+                    return false
+                }
+                text = s
+            } else if FileManager.default.fileExists(atPath: fileURL.path) {
+                loadError = "settings.json couldn’t be read, so it wasn’t changed."
+                return false
+            } else {
+                text = ""
+            }
             let updated = try JSONCEditor.setTopLevelValue(value, forKey: key, in: text)
-            if updated != text { try Data(updated.utf8).write(to: fileURL, options: .atomic) }
+            if updated != text { try Self.writeThroughSymlinks(Data(updated.utf8), to: fileURL) }
+            return true
         } catch let e as JSONCError {
             loadError = "settings.json: \(e.message)"
+            return false
         } catch {
             loadError = "settings.json: \(error.localizedDescription)"
+            return false
         }
     }
 }

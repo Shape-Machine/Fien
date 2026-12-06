@@ -86,6 +86,21 @@ public struct ThemeExtension: @unchecked Sendable {
                        read: { path in try Data(contentsOf: dir.appendingPathComponent(path)) })
     }
 
+    /// A publisher or extension name: ASCII letters, digits and `-_+~$`, starting with a letter or digit
+    /// (so never `.`, `..`, empty, or anything holding a `/`). Safe to use as a path component.
+    public static func isSafeIDPart(_ s: String) -> Bool {
+        guard let f = s.unicodeScalars.first, s.count <= 128, f.isASCII, CharacterSet.alphanumerics.contains(f) else { return false }
+        return s.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_+~$".unicodeScalars.contains($0)) }
+    }
+
+    /// A version string: ASCII letters, digits and `.-+_`, starting with a letter or digit, no `..`.
+    /// Safe to use inside a file name or URL path component.
+    public static func isSafeVersion(_ s: String) -> Bool {
+        guard let f = s.unicodeScalars.first, s.count <= 64, f.isASCII, CharacterSet.alphanumerics.contains(f),
+              !s.contains("..") else { return false }
+        return s.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || ".-+_".unicodeScalars.contains($0)) }
+    }
+
     private static func make(read: @escaping (String) throws -> Data) throws -> ThemeExtension {
         guard let pkg = try Theme.jsonObject(try read("package.json")) as? [String: Any] else {
             throw ThemeError.invalidFormat("package.json is not an object")
@@ -111,6 +126,10 @@ public struct ThemeExtension: @unchecked Sendable {
         guard !variants.isEmpty else { throw ThemeError.invalidFormat("the extension has no color themes") }
         let name = pkg["name"] as? String ?? "theme"
         let publisher = pkg["publisher"] as? String ?? "unknown"
+        // The id names the install folder, so it must be a plain name (no "/", "..").
+        guard isSafeIDPart(name), isSafeIDPart(publisher) else {
+            throw ThemeError.invalidFormat("the extension's name or publisher isn't a valid identifier")
+        }
         return ThemeExtension(id: "\(publisher).\(name)", displayName: localized(pkg["displayName"]) ?? name,
                               publisher: publisher, version: pkg["version"] as? String ?? "0.0.0",
                               description: localized(pkg["description"]) ?? "", variants: variants, read: read)
@@ -142,22 +161,65 @@ public struct ThemeExtension: @unchecked Sendable {
 }
 
 /// Reads a zip through `/usr/bin/unzip`. Entries are piped to memory, so nothing is written to disk.
-struct ZipReader {
+///
+/// Zip-bomb limits: at most `maxBytes` from any one entry (or the listing), at most
+/// `maxTotalBytes` across every entry read from this archive, and at most `maxEntries` entries.
+/// A class so the running total is shared by every reader of one package (`@unchecked Sendable`:
+/// the counter is behind a lock).
+final class ZipReader: @unchecked Sendable {
     let url: URL
+    /// Most bytes read from one entry (or the listing): stops zip bombs from filling memory.
+    var maxBytes = 32 * 1_048_576
+    /// Most uncompressed bytes read across all entries of this archive.
+    var maxTotalBytes = 64 * 1_048_576
+    /// Most entries an archive may list.
+    var maxEntries = 10_000
+
+    private let lock = NSLock()
+    private var totalRead = 0
+
+    init(url: URL) {
+        self.url = url
+    }
+
+    /// Bytes of entry data read so far (tests).
+    var totalBytesRead: Int { lock.withLock { totalRead } }
 
     func entries() throws -> [String] {
-        let out = try run(["-Z1", url.path])
-        return String(decoding: out, as: UTF8.self).split(separator: "\n").map(String.init)
+        let out = try run(["-Z1", url.path], limit: maxBytes)
+        let names = String(decoding: out, as: UTF8.self).split(separator: "\n").map(String.init)
+        guard names.count <= maxEntries else {
+            throw ThemeError.invalidFormat("\(url.lastPathComponent) has more than \(maxEntries) entries")
+        }
+        return names
     }
 
     func data(_ entry: String) throws -> Data {
         // unzip treats names as patterns: escape the wildcard characters.
         var escaped = ""
         for c in entry { if "[]*?\\".contains(c) { escaped.append("\\") }; escaped.append(c) }
-        return try run(["-p", url.path, escaped])
+        let remaining = lock.withLock { maxTotalBytes - totalRead }
+        guard remaining > 0 else { throw totalError() }
+        let limit = min(maxBytes, remaining)
+        do {
+            let d = try run(["-p", url.path, escaped], limit: limit)
+            lock.withLock { totalRead += d.count }
+            return d
+        } catch ZipLimit.exceeded {
+            // Tell apart "this entry is too big" from "the package as a whole is too big".
+            if limit < maxBytes { throw totalError() }
+            throw ThemeError.invalidFormat("\(url.lastPathComponent) holds a file larger than \(maxBytes / 1_048_576) MB")
+        }
     }
 
-    private func run(_ args: [String]) throws -> Data {
+    private func totalError() -> ThemeError {
+        lock.withLock { totalRead = maxTotalBytes }
+        return ThemeError.invalidFormat("\(url.lastPathComponent) unpacks to more than \(maxTotalBytes / 1_048_576) MB")
+    }
+
+    private enum ZipLimit: Error { case exceeded }
+
+    private func run(_ args: [String], limit: Int) throws -> Data {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
         p.arguments = args
@@ -165,7 +227,21 @@ struct ZipReader {
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
         try p.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        var data = Data()
+        let h = pipe.fileHandleForReading
+        while true {
+            let chunk = h.availableData
+            if chunk.isEmpty { break }
+            data.append(chunk)
+            if data.count > limit {
+                p.terminate()
+                p.waitUntilExit()
+                if args.first == "-Z1" {
+                    throw ThemeError.invalidFormat("\(url.lastPathComponent) has too large a file listing")
+                }
+                throw ZipLimit.exceeded
+            }
+        }
         p.waitUntilExit()
         guard p.terminationStatus == 0 else {
             throw ThemeError.invalidFormat("could not read \(url.lastPathComponent) (unzip exit \(p.terminationStatus))")

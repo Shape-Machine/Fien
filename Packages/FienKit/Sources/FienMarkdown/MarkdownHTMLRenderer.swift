@@ -12,10 +12,29 @@ public enum MarkdownHTMLRenderer {
         return walker.result
     }
 
-    /// Full HTML page: fragment + embedded CSS (light & dark via `isDark`, with a
-    /// prefers-color-scheme fallback) + the scroll-sync / live-update JS.
-    public static func renderPage(_ markdown: String, isDark: Bool, baseFontSize: Double = 15) -> String {
+    /// The page's Content-Security-Policy. Only our own script (carrying `nonce`) runs: script
+    /// tags and `on…` handlers in the Markdown's raw HTML don't, and nothing can be framed,
+    /// posted or fetched. Images may come from the document's folder and data: URLs; from the
+    /// web only when `allowRemoteImages` is set (remote images let a document phone home).
+    public static func contentSecurityPolicy(nonce: String, allowRemoteImages: Bool = false) -> String {
+        let img = allowRemoteImages ? "img-src file: data: https: http:" : "img-src file: data:"
+        let media = allowRemoteImages ? "media-src file: https: http:" : "media-src file:"
+        return "default-src 'none'; script-src 'nonce-\(nonce)'; style-src 'unsafe-inline' file:; \(img); "
+            + "\(media); font-src file: data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"
+    }
+
+    /// Full HTML page: embedded CSS (light & dark via `isDark`, with a prefers-color-scheme
+    /// fallback) + the scroll-sync / live-update JS + an empty `#fien-content` shell.
+    ///
+    /// The rendered Markdown is untrusted markup, so it never shares the HTML parse stream with
+    /// the page's own markup: an unterminated `<!--`, `<style>`, `<textarea>` or a stray
+    /// `</article>` could otherwise swallow or escape Fien's script and shell. Instead, the
+    /// nonce'd script lives in `<head>` and carries the initial body as a JS string literal,
+    /// which it installs through `fienSetBody` on DOMContentLoaded (the same path live updates use).
+    public static func renderPage(_ markdown: String, isDark: Bool, baseFontSize: Double = 15,
+                                  allowRemoteImages: Bool = false) -> String {
         let body = renderBody(markdown)
+        let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let size = baseFontSize.isFinite && baseFontSize > 0 ? baseFontSize : 15
         let sizeString = size == size.rounded() ? String(Int(size)) : String(size)
         return """
@@ -23,19 +42,28 @@ public enum MarkdownHTMLRenderer {
         <html class="\(isDark ? "dark" : "light")">
         <head>
         <meta charset="utf-8">
+        <meta http-equiv="Content-Security-Policy" content="\(contentSecurityPolicy(nonce: nonce, allowRemoteImages: allowRemoteImages))">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="color-scheme" content="light dark">
         <style>
         :root { --fien-font-size: \(sizeString)px; }
         \(PreviewAssets.css)
         </style>
+        <script nonce="\(nonce)">
+        \(PreviewAssets.js)
+        (function () {
+          var initial = \(javaScriptStringLiteral(body));
+          function install() { window.fienSetBody(initial); initial = null; }
+          if (document.readyState === "loading") {
+            document.addEventListener("DOMContentLoaded", install, { once: true });
+          } else {
+            install();
+          }
+        })();
+        </script>
         </head>
         <body>
-        <article id="fien-content" class="markdown-body">
-        \(body)</article>
-        <script>
-        \(PreviewAssets.js)
-        </script>
+        <article id="fien-content" class="markdown-body"></article>
         </body>
         </html>
         """

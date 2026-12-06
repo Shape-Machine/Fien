@@ -45,8 +45,11 @@ final class DiffModel {
     static func model(for doc: Document, controller: WorkspaceWindowController) -> DiffModel? {
         guard let spec = doc.diff else { return nil }
         if let m = models[doc.id] { return m }
-        let open = Set(controller.workspace.allDocuments.map(\.id))
-        models = models.filter { open.contains($0.key) }
+        // Prune tabs closed in any window (the cache is app-wide: pruning by this window's tabs
+        // alone would throw away the diff state of every other window).
+        let windows = controller.app.windows.contains { $0 === controller } ? controller.app.windows : controller.app.windows + [controller]
+        let open = Set(windows.flatMap { $0.workspace.allDocuments.map(\.id) })
+        models = models.filter { open.contains($0.key) && $0.value.controller != nil }
         let m = DiffModel(spec: spec, controller: controller)
         models[doc.id] = m
         return m
@@ -99,6 +102,12 @@ final class DiffModel {
         message = text
         rows = []
         hunks = []
+        // Nothing is shown any more: a stale selection or texts must not drive stage/revert actions,
+        // and the next successful load must not be skipped as "unchanged".
+        selection = LineSelection()
+        oldText = nil
+        newText = nil
+        textRevision += 1
         revision += 1
     }
 
@@ -207,7 +216,7 @@ final class DiffModel {
     /// Stages, unstages or reverts hunk `hunk` (or its selected lines), or the whole selection.
     func perform(_ action: HunkAction, hunk: Int?) {
         let sel = hunk.map { selection(forHunk: $0) } ?? selection
-        guard !sel.isEmpty, let c = controller else { return }
+        guard !sel.isEmpty, let c = controller, let shownOld = oldText, let shownNew = newText else { return }
         if action == .revert {
             let n = sel.old.count + sel.new.count
             let a = NSAlert()
@@ -221,11 +230,13 @@ final class DiffModel {
             guard a.runModal() == .alertFirstButtonReturn else { return }
         }
         let path = spec.path
+        // The texts the selection's line numbers refer to: git refuses if the file moved on.
+        let sides = DiffSides(old: shownOld, new: shownNew)
         let op: @Sendable (GitRepository) async throws -> Void = { repo in
             switch action {
-            case .stage: try await repo.stage(sel, in: path)
-            case .unstage: try await repo.unstage(sel, in: path)
-            case .revert: _ = try await repo.revert(sel, in: path)
+            case .stage: try await repo.stage(sel, in: path, expecting: sides)
+            case .unstage: try await repo.unstage(sel, in: path, expecting: sides)
+            case .revert: _ = try await repo.revert(sel, in: path, expecting: sides)
             }
         }
         Task {
@@ -636,7 +647,7 @@ final class DiffTextView: NSView {
             let fm = NSFontManager.shared
             for span in h.highlights(in: start..<(start + bytes.count)) {
                 let lo = max(0, span.range.lowerBound - start), hi = min(bytes.count, span.range.upperBound - start)
-                guard lo < hi, let st = theme.style(forCapture: span.capture) else { continue }
+                guard lo < hi, let st = theme.style(forCapture: span.capture, languageID: h.grammar.name) else { continue }
                 let u0 = String(decoding: bytes[0..<lo], as: UTF8.self).utf16.count
                 let u1 = String(decoding: bytes[0..<hi], as: UTF8.self).utf16.count
                 guard u1 > u0, u1 <= a.length else { continue }

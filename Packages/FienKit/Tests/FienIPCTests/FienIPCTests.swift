@@ -111,7 +111,7 @@ import Testing
 
         let start = Date()
         async let waited = send(waitReq, to: url, timeout: nil)
-        async let quick = send(quickReq, to: url, timeout: 5)
+        async let quick = send(quickReq, to: url, timeout: 30)  // generous: the main queue is shared with every @MainActor test
         let q = try await quick
         #expect(q.ok)
         #expect(q.message == "hello\nworld \"quoted\"")

@@ -9,8 +9,9 @@ extension WorkspaceWindowController {
     // MARK: Opening
 
     @discardableResult
-    func openFile(_ url: URL, line: Int? = nil, column: Int? = nil, createIfMissing: Bool = false) -> Document? {
-        recordJump()
+    func openFile(_ url: URL, line: Int? = nil, column: Int? = nil, createIfMissing: Bool = false,
+                  recordingJump: Bool = true) -> Document? {
+        if recordingJump { recordJump() }
         let fm = FileManager.default
         if !fm.fileExists(atPath: url.path) {
             if let existing = workspace.document(for: url) {
@@ -43,7 +44,11 @@ extension WorkspaceWindowController {
     }
 
     /// Selects `range` in `doc` (opening it in the active group) and scrolls it into view.
-    func select(_ range: Range<Int>, in doc: Document) {
+    func select(_ range: Range<Int>, in target: Document) {
+        // Callers often hold a Document from before an await or from a palette list. If that tab
+        // was closed meanwhile, it is detached (no LSP/git/dirty observers): never put the dead
+        // instance back in a group. Reopen the file as a fresh Document instead.
+        guard let doc = liveDocument(for: target) else { NSSound.beep(); return }
         let len = doc.editor.buffer.length
         doc.editor.setSelection(Selection(anchor: min(range.lowerBound, len), head: min(range.upperBound, len)))
         if !workspace.activeGroup.tabs.contains(where: { $0.id == doc.id }) { workspace.activeGroup.tabs.append(doc) }
@@ -51,6 +56,42 @@ extension WorkspaceWindowController {
         activeEditorChanged()
         revealCaret(of: doc)
         focusEditor()
+    }
+
+    /// `doc` if it is still open in this workspace; otherwise the open document for its file, or
+    /// a freshly opened one (nil for a closed untitled document or an unreadable file).
+    func liveDocument(for doc: Document) -> Document? {
+        if workspace.allDocuments.contains(where: { $0 === doc }) { return doc }
+        guard let url = doc.url else { return nil }
+        if let open = workspace.document(for: url) { return open }
+        return try? workspace.open(url, activate: true)
+    }
+
+    /// After a file or folder was renamed/moved on disk: points open documents at (or under)
+    /// `old` to the new location, re-registers them with their language server under the new
+    /// URI, and fixes remembered URLs (reopen-closed-tab, jump history).
+    func documentsMoved(from old: URL, to new: URL) {
+        for doc in workspace.allDocuments {
+            guard let u = doc.url, let moved = Self.relocated(u, from: old, to: new) else { continue }
+            doc.rename(to: moved)
+            workspace.lsp.documentClosed(doc, url: u)
+            workspace.lsp.documentOpened(doc)
+        }
+        jumpBack = jumpBack.map { ($0.0, $0.1.map { Self.relocated($0, from: old, to: new) ?? $0 }, $0.2) }
+        jumpForward = jumpForward.map { ($0.0, $0.1.map { Self.relocated($0, from: old, to: new) ?? $0 }, $0.2) }
+        app.closedTabs = app.closedTabs.map { Self.relocated($0, from: old, to: new) ?? $0 }
+        updateTitle()
+        ui.selectionRevision += 1
+    }
+
+    /// `url` rebased from `old` to `new` when it is `old` or inside it; nil otherwise.
+    nonisolated static func relocated(_ url: URL, from old: URL, to new: URL) -> URL? {
+        let p = url.standardizedFileURL.path, o = old.standardizedFileURL.path
+        if p == o { return new }
+        let prefix = o.hasSuffix("/") ? o : o + "/"
+        guard p.hasPrefix(prefix) else { return nil }
+        let rest = String(p.dropFirst(prefix.count))
+        return new.appendingPathComponent(rest, isDirectory: url.hasDirectoryPath)
     }
 
     func revealCaret(of doc: Document) {
@@ -130,8 +171,11 @@ extension WorkspaceWindowController {
 
     // MARK: Closing
 
-    func closeTab(_ doc: Document, in group: EditorGroup) {
+    /// Returns false if the user cancelled (callers closing several tabs must stop then).
+    @discardableResult
+    func closeTab(_ doc: Document, in group: EditorGroup) -> Bool {
         let elsewhere = workspace.groups.contains { $0.id != group.id && $0.tabs.contains { $0.id == doc.id } }
+        if !elsewhere, let t = terminalSessions[doc.id], !Self.confirmTerminateRunningJobs([t]) { return false }
         if doc.isDirty && !elsewhere {
             let a = NSAlert()
             a.messageText = "Do you want to save the changes you made to “\(doc.displayName)”?"
@@ -142,9 +186,9 @@ extension WorkspaceWindowController {
             switch a.runModal() {
             case .alertFirstButtonReturn:
                 save(doc)
-                if doc.isDirty { return }
+                if doc.isDirty { return false }
             case .alertSecondButtonReturn:
-                return
+                return false
             default: break
             }
         }
@@ -156,6 +200,23 @@ extension WorkspaceWindowController {
         activeEditorChanged()
         checkWaiters()
         focusEditor()
+        return true
+    }
+
+    /// Asks before killing terminals that are running a program (not just an idle shell).
+    /// Returns false if the user cancelled.
+    static func confirmTerminateRunningJobs(_ sessions: [TerminalSession]) -> Bool {
+        let busy = sessions.filter(\.hasForegroundJob)
+        guard !busy.isEmpty else { return true }
+        let a = NSAlert()
+        a.messageText = "Terminate running process?"
+        a.informativeText = busy.count == 1
+            ? "Closing will terminate the process running in the terminal “\(busy[0].title)”."
+            : "Closing will terminate the processes running in \(busy.count) terminals."
+        a.alertStyle = .warning
+        a.addButton(withTitle: "Terminate")
+        a.addButton(withTitle: "Cancel")
+        return a.runModal() == .alertFirstButtonReturn
     }
 
     /// Asks about unsaved documents. Returns false if the user cancelled.

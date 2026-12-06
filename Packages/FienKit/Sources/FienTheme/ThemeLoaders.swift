@@ -49,6 +49,9 @@ extension Theme {
         guard let text = String(data: data, encoding: .utf8) else { throw ThemeError.invalidFormat("not UTF-8") }
         // Some files start with a byte-order mark.
         let cleaned = ThemeJSONC.strip(text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text)
+        guard ThemeJSONC.nestingDepth(cleaned) <= ThemeJSONC.maxNesting else {
+            throw ThemeError.invalidFormat("JSON is nested too deeply")
+        }
         do {
             return try JSONSerialization.jsonObject(with: Data(cleaned.utf8), options: [])
         } catch {
@@ -249,6 +252,27 @@ extension Theme {
 /// Minimal JSONC cleaner (comments + trailing commas), kept private to FienTheme so the module has
 /// no dependency on FienSettings. Replaces removed characters with spaces to keep offsets stable.
 enum ThemeJSONC {
+    /// Deepest `[`/`{` nesting accepted from a theme file (real themes use a handful of levels).
+    static let maxNesting = 256
+
+    /// Maximum array/object nesting outside strings.
+    static func nestingDepth(_ s: String) -> Int {
+        var depth = 0, deepest = 0, inString = false, escaped = false
+        for c in s.utf8 {
+            if inString {
+                if escaped { escaped = false } else if c == UInt8(ascii: "\\") { escaped = true } else if c == UInt8(ascii: "\"") { inString = false }
+                continue
+            }
+            switch c {
+            case UInt8(ascii: "\""): inString = true
+            case UInt8(ascii: "["), UInt8(ascii: "{"): depth += 1; deepest = max(deepest, depth)
+            case UInt8(ascii: "]"), UInt8(ascii: "}"): depth -= 1
+            default: break
+            }
+        }
+        return deepest
+    }
+
     static func strip(_ s: String) -> String {
         var out = Array(s.utf8)
         let n = out.count

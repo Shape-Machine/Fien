@@ -54,6 +54,7 @@ final class RowLayout {
 /// (line index, absolute buffer offsets), so rows survive edits elsewhere and line-number shifts.
 struct RowContentKey: Hashable {
     let bytesHash: Int
+    var languageID: String? = nil
     let lineLength: Int
     let start: Int
     let end: Int
@@ -137,14 +138,17 @@ final class RowLayoutCache {
 
     /// Layout for drawing (with syntax colors).
     func layout(bytes: [UInt8], bytesHash: Int, start: Int, end: Int, xOffset: CGFloat,
-                spans: [HighlightSpan], lineStartOffset: Int, metrics: FontMetrics, theme: Theme, tabSize: Int) -> RowLayout {
+                spans: [HighlightSpan], lineStartOffset: Int, metrics: FontMetrics, theme: Theme, tabSize: Int,
+                languageID: String? = nil) -> RowLayout {
         let sh = RowLayoutCache.spansHash(spans, rowStart: lineStartOffset + start, rowEnd: lineStartOffset + end)
-        let key = RowContentKey(bytesHash: bytesHash, lineLength: bytes.count, start: start, end: end, xOffset: xOffset, tabSize: tabSize, spansHash: sh)
+        var key = RowContentKey(bytesHash: bytesHash, lineLength: bytes.count, start: start, end: end, xOffset: xOffset, tabSize: tabSize, spansHash: sh)
+        key.languageID = languageID
         let gkey = RowGeometryKey(bytesHash: bytesHash, lineLength: bytes.count, start: start, end: end, xOffset: xOffset, tabSize: tabSize)
         if let l = lookup(key) { setGeometry(gkey, l); return l }
         buildCount += 1
         let layout = RowLayoutCache.build(bytes: bytes, start: start, end: end, xOffset: xOffset,
-                                          spans: spans, lineStartOffset: lineStartOffset, metrics: metrics, theme: theme, tabSize: tabSize)
+                                          spans: spans, lineStartOffset: lineStartOffset, metrics: metrics, theme: theme, tabSize: tabSize,
+                                          languageID: languageID)
         insert(key, layout)
         setGeometry(gkey, layout)
         return layout
@@ -154,16 +158,18 @@ final class RowLayoutCache {
     /// used for these bytes (normally the drawn, highlighted one). On a miss it builds with
     /// `spans()` (the line's highlights, so the next draw is a hit and bold/italic advances match).
     func geometryLayout(bytes: [UInt8], bytesHash: Int, start: Int, end: Int, xOffset: CGFloat, lineStartOffset: Int,
-                        spans: () -> [HighlightSpan], metrics: FontMetrics, theme: Theme, tabSize: Int) -> RowLayout {
+                        spans: () -> [HighlightSpan], metrics: FontMetrics, theme: Theme, tabSize: Int,
+                        languageID: String? = nil) -> RowLayout {
         let gkey = RowGeometryKey(bytesHash: bytesHash, lineLength: bytes.count, start: start, end: end, xOffset: xOffset, tabSize: tabSize)
         if let l = geometry[gkey] { return l }
         if let l = previousGeometry.removeValue(forKey: gkey) { setGeometry(gkey, l); return l }
         return layout(bytes: bytes, bytesHash: bytesHash, start: start, end: end, xOffset: xOffset, spans: spans(),
-                      lineStartOffset: lineStartOffset, metrics: metrics, theme: theme, tabSize: tabSize)
+                      lineStartOffset: lineStartOffset, metrics: metrics, theme: theme, tabSize: tabSize, languageID: languageID)
     }
 
     static func build(bytes: [UInt8], start: Int, end rawEnd: Int, xOffset: CGFloat,
-                      spans: [HighlightSpan], lineStartOffset: Int, metrics: FontMetrics, theme: Theme, tabSize: Int) -> RowLayout {
+                      spans: [HighlightSpan], lineStartOffset: Int, metrics: FontMetrics, theme: Theme, tabSize: Int,
+                      languageID: String? = nil) -> RowLayout {
         let truncated = rawEnd - start > maxRowBytes
         var end = truncated ? start + maxRowBytes : rawEnd
         if truncated { while end > start && end < bytes.count && bytes[end] & 0xC0 == 0x80 { end -= 1 } }
@@ -235,7 +241,7 @@ final class RowLayoutCache {
                 attr.addAttribute(.foregroundColor, value: theme.foreground.nsColor, range: r)
                 continue
             }
-            guard let style = theme.style(forCapture: span.capture) else { continue }
+            guard let style = theme.style(forCapture: span.capture, languageID: languageID) else { continue }
             if let fg = style.foreground { attr.addAttribute(.foregroundColor, value: fg.nsColor, range: r) }
             if style.bold || style.italic { attr.addAttribute(.font, value: metrics.font(bold: style.bold, italic: style.italic), range: r) }
             if style.underline { attr.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: r) }

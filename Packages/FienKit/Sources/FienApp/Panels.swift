@@ -170,6 +170,8 @@ struct MarkdownPreview: NSViewRepresentable {
     let isDark: Bool
     let fontSize: Double
     let topLine: Int
+    /// `markdown_preview_remote_images`: lets the page's CSP load http(s) images.
+    var allowRemoteImages = false
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         var loaded = false
@@ -177,16 +179,43 @@ struct MarkdownPreview: NSViewRepresentable {
         var lastRevision = -1
         var lastDark: Bool?
         var renderTask: Task<Void, Never>?
+        /// Builds the full page from the document's current state (for the first load and for
+        /// reloading after the web content process dies).
+        var makePage: (() -> (html: String, baseURL: URL?))?
+
+        func load(_ webView: WKWebView) {
+            guard let page = makePage?() else { return }
+            loaded = false
+            pendingBody = nil
+            renderTask?.cancel()
+            renderTask = nil
+            webView.loadHTMLString(page.html, baseURL: page.baseURL)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            // The page (and its live-update functions) is gone: start over from the current text.
+            load(webView)
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             loaded = true
             if let b = pendingBody { webView.evaluateJavaScript(MarkdownHTMLRenderer.setBodyScript(forBody: b), completionHandler: nil); pendingBody = nil }
         }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            if action.navigationType == .linkActivated, let u = action.request.url, u.scheme != "about" {
-                NSWorkspace.shared.open(u)
+            // The page is loaded once (`makeNSView`): until it has finished, its own loading is
+            // allowed; after that every navigation goes through the policy.
+            let click = action.navigationType == .linkActivated
+            let decision = PreviewLinkPolicy.decide(url: action.request.url, pageURL: webView.url,
+                                                    isLinkClick: click, isFirstLoad: !loaded && !click)
+            switch decision {
+            case .allow: decisionHandler(.allow)
+            case .cancel: decisionHandler(.cancel)
+            case .openExternally:
+                if let u = action.request.url { NSWorkspace.shared.open(u) }
                 decisionHandler(.cancel)
-            } else {
-                decisionHandler(.allow)
+            case .reveal:
+                if let u = action.request.url { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+                decisionHandler(.cancel)
             }
         }
     }
@@ -198,15 +227,27 @@ struct MarkdownPreview: NSViewRepresentable {
         let w = WKWebView(frame: .zero, configuration: cfg)
         w.navigationDelegate = context.coordinator
         w.setValue(false, forKey: "drawsBackground")
-        let html = MarkdownHTMLRenderer.renderPage(doc.editor.buffer.string, isDark: isDark, baseFontSize: fontSize)
-        w.loadHTMLString(html, baseURL: doc.url?.deletingLastPathComponent())
+        configurePageBuilder(context.coordinator)
+        context.coordinator.load(w)
         context.coordinator.lastRevision = revision
         context.coordinator.lastDark = isDark
         return w
     }
 
+    /// The coordinator outlives individual `MarkdownPreview` values: refresh what it renders from.
+    private func configurePageBuilder(_ c: Coordinator) {
+        let doc = doc, isDark = isDark, fontSize = fontSize, remote = allowRemoteImages
+        c.makePage = { [weak doc] in
+            guard let doc else { return ("", nil) }
+            let html = MarkdownHTMLRenderer.renderPage(doc.editor.buffer.string, isDark: isDark,
+                                                       baseFontSize: fontSize, allowRemoteImages: remote)
+            return (html, doc.url?.deletingLastPathComponent())
+        }
+    }
+
     func updateNSView(_ w: WKWebView, context: Context) {
         let c = context.coordinator
+        configurePageBuilder(c)
         if c.lastDark != isDark {
             c.lastDark = isDark
             w.evaluateJavaScript("fienSetDark && fienSetDark(\(isDark))", completionHandler: nil)

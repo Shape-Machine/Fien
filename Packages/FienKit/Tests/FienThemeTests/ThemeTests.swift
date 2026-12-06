@@ -38,9 +38,12 @@ import Testing
 
     @Test func selectorListParsing() {
         #expect(ScopeMatcher.parseSelectorList("string, comment") == ["string", "comment"])
-        #expect(ScopeMatcher.parseSelectorList("source.js meta.tag entity.name.tag") == ["entity.name.tag"])
-        #expect(ScopeMatcher.parseSelectorList("source -comment") == ["source"])
-        #expect(ScopeMatcher.parseSelectorList("text.html.markdown markup.heading - meta.x, string") == ["markup.heading", "string"])
+        // Descendant selectors and exclusions are kept whole (no longer flattened to their last element).
+        #expect(ScopeMatcher.parseSelectorList("source.js meta.tag entity.name.tag") == ["source.js meta.tag entity.name.tag"])
+        #expect(ScopeMatcher.parseSelectorList("source -comment") == ["source -comment"])
+        #expect(ScopeMatcher.parseSelectorList("text.html.markdown markup.heading - meta.x, string") == ["text.html.markdown markup.heading - meta.x", "string"])
+        #expect(ScopeMatcher.parseSelectorList("(a, b) c, d") == ["(a, b) c", "d"])
+        #expect(ScopeMatcher.parseSelectorList(" , ((x") == [])
     }
 
     @Test func longerPrefixWinsLaterWinsTies() {
@@ -202,7 +205,10 @@ import Testing
         #expect(t.style(forCapture: "comment")?.italic == true)
         #expect(t.style(forCapture: "string")?.foreground == ThemeColor(hex: "#50A14F"))
         #expect(t.style(forCapture: "string.escape")?.foreground == ThemeColor(hex: "#0184BC"))
-        #expect(t.style(forCapture: "tag")?.foreground == ThemeColor(hex: "#E45649"))
+        // `source.js entity.name.tag` applies to JavaScript only.
+        #expect(t.style(forCapture: "tag", languageID: "javascript")?.foreground == ThemeColor(hex: "#E45649"))
+        #expect(t.style(forCapture: "tag", languageID: "html")?.foreground == nil)
+        #expect(t.style(forCapture: "tag")?.foreground == nil)
     }
 }
 

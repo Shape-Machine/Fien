@@ -85,3 +85,22 @@ import Testing
         #expect(stops(r)[0] == [2..<2])
     }
 }
+
+@Suite struct SnippetParserPerformanceTests {
+    @Test func deeplyNestedUnterminatedPlaceholdersParseQuickly() {
+        let depth = 30
+        let snippet = (1...depth).map { "${\($0):" }.joined() + "x"
+        let clock = ContinuousClock()
+        var result: (text: String, tabStops: [SnippetParser.TabStop])?
+        let elapsed = clock.measure { result = SnippetParser.parse(snippet) }
+        #expect(elapsed < .seconds(1))
+        // Unterminated placeholders are literal text.
+        #expect(result?.text == snippet)
+    }
+
+    @Test func unterminatedOuterWithValidInnerPlaceholders() {
+        let r = SnippetParser.parse("${1:a ${2:b} c")
+        #expect(r.text == "${1:a b c")
+        #expect(r.tabStops.map(\.index) == [2, 0])
+    }
+}

@@ -14,6 +14,30 @@ public actor GitRepository {
         self.root = root
     }
 
+    /// The last queued index-mutating operation (hunk and whole-file staging, discard, commit,
+    /// branch switches...). A hunk operation reads the index, then writes it, with awaits in
+    /// between; running every index writer one at a time stops two quick clicks undoing each
+    /// other, and a whole-file stage or commit from racing a hunk write (or failing on
+    /// `index.lock`). The body must not call another serialized operation (it would wait for itself).
+    private var mutationTail: Task<Void, Never>?
+
+    /// Cancelling the caller cancels the operation (stopping a running git, e.g. a slow hook).
+    @discardableResult
+    func serialized<T: Sendable>(_ body: @escaping @Sendable () async throws -> T) async throws -> T {
+        let previous = mutationTail
+        let task = Task<T, Error> {
+            await previous?.value
+            try Task.checkCancellation()
+            return try await body()
+        }
+        mutationTail = Task { _ = try? await task.value }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
     /// Finds the enclosing repo for a file or folder; nil if not in a repo (or git is unavailable).
     public static func discover(at url: URL) async -> GitRepository? {
         let fm = FileManager.default
@@ -125,14 +149,64 @@ public actor GitRepository {
         return HeadState(oid: nil, branch: branch)   // unborn branch
     }
 
-    /// Content of `relativePath` at HEAD (UTF-8, lossy). nil if the path is not in HEAD
-    /// (new file, or no commits yet). Throws only if git can't be run.
-    public func headContent(relativePath: String) async throws -> String? {
+    /// A file at HEAD, as it would be checked out (for gutters).
+    public enum HeadBlob: Sendable, Equatable {
+        /// Not in HEAD (new file, or no commits yet).
+        case missing
+        /// The checked-out representation: smudge filters and `.gitattributes` eol applied.
+        case data(Data)
+        /// A Git LFS pointer that couldn't be smudged (git-lfs unavailable). Compare against it
+        /// only if the working file is itself still a pointer.
+        case lfsPointer(Data)
+    }
+
+    /// `relativePath` at HEAD with `.gitattributes` filters applied (`git cat-file --filters`), so
+    /// it matches the working tree's representation: eol conversion, ident, LFS smudge. Falls back
+    /// to the raw blob when a filter fails. Throws only if git can't be run.
+    public func headBlob(relativePath: String) async throws -> HeadBlob {
         var path = relativePath
         while path.hasPrefix("/") { path.removeFirst() }
-        let out = try await GitRunner.run(["show", "--no-textconv", "HEAD:\(path)"], in: root)
-        guard out.status == 0 else { return nil }
-        return String(decoding: out.stdout, as: UTF8.self)
+        let spec = "HEAD:" + path
+        let filtered = try await GitRunner.run(["cat-file", "--filters", spec], in: root)
+        if filtered.status == 0 {
+            return Self.isLFSPointer(filtered.stdout) ? .lfsPointer(filtered.stdout) : .data(filtered.stdout)
+        }
+        // A required filter failed (or the path isn't in HEAD): try the raw blob.
+        let raw = try await GitRunner.run(["cat-file", "blob", spec], in: root)
+        guard raw.status == 0 else { return .missing }
+        return Self.isLFSPointer(raw.stdout) ? .lfsPointer(raw.stdout) : .data(raw.stdout)
+    }
+
+    /// Whether `data` is a Git LFS pointer file (small, starting with the spec line).
+    public nonisolated static func isLFSPointer(_ data: Data) -> Bool {
+        guard data.count < 1024 else { return false }
+        return data.starts(with: Data("version https://git-lfs.github.com/spec/".utf8))
+    }
+
+    /// Content of `relativePath` at HEAD (UTF-8, lossy), with filters applied as in `headBlob`.
+    /// nil if the path is not in HEAD (new file, or no commits yet). Throws only if git can't be run.
+    public func headContent(relativePath: String) async throws -> String? {
+        switch try await headBlob(relativePath: relativePath) {
+        case .missing: return nil
+        case .data(let d), .lfsPointer(let d): return String(decoding: d, as: UTF8.self)
+        }
+    }
+
+    /// The repository's git directory and, for linked worktrees, its common directory (refs,
+    /// packed-refs), both absolute and symlink-resolved. These are what change on commit,
+    /// checkout and staging; they may lie outside the opened folder (a subfolder of the repo
+    /// was opened, or `.git` is a file pointing elsewhere).
+    public func metadataDirectories() async -> [URL] {
+        guard let out = try? await GitRunner.run(
+            ["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"], in: root),
+              out.status == 0 else { return [] }
+        var seen = Set<String>()
+        return out.stdoutString.split(separator: "\n").compactMap { line in
+            let p = line.trimmingCharacters(in: .whitespaces)
+            guard !p.isEmpty else { return nil }
+            let url = URL(fileURLWithPath: p, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
+            return seen.insert(url.path).inserted ? url : nil
+        }
     }
 
     /// Path of `url` relative to `root`, or nil if outside the working tree.
