@@ -1,0 +1,644 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="864" height="2744">
+<rect x="0" y="0" width="864" height="454" fill="#f6f8fa"/>
+<text x="40" y="30" font-family="-apple-system,Helvetica" font-size="22" fill="#24292f">A · f + caret</text>
+<svg x="40" y="50" width="384" height="384" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa00bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa00rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa00blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa00ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa00glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa00shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa00bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa00rim)" stroke-width="3"/>
+<!-- Concept A: lowercase f whose stem is the text caret and whose crossbar is a selection -->
+<rect x="356" y="452" width="300" height="76" rx="14" fill="#2f81f7" opacity="0.28"/>
+<g filter="url(#if6f8fa00shadow)">
+  <path d="M 668 318 C 640 270 588 258 552 268 C 506 280 482 318 482 372 L 482 756" fill="none" stroke="url(#if6f8fa00ink)" stroke-width="66" stroke-linecap="round"/>
+  <rect x="380" y="466" width="248" height="48" rx="24" fill="url(#if6f8fa00blue)"/>
+</g>
+
+</svg>
+<svg x="464" y="50" width="128" height="128" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa01bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa01rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa01blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa01ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa01glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa01shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa01bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa01rim)" stroke-width="3"/>
+<!-- Concept A: lowercase f whose stem is the text caret and whose crossbar is a selection -->
+<rect x="356" y="452" width="300" height="76" rx="14" fill="#2f81f7" opacity="0.28"/>
+<g filter="url(#if6f8fa01shadow)">
+  <path d="M 668 318 C 640 270 588 258 552 268 C 506 280 482 318 482 372 L 482 756" fill="none" stroke="url(#if6f8fa01ink)" stroke-width="66" stroke-linecap="round"/>
+  <rect x="380" y="466" width="248" height="48" rx="24" fill="url(#if6f8fa01blue)"/>
+</g>
+
+</svg>
+<svg x="632" y="50" width="64" height="64" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa02bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa02rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa02blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa02ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa02glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa02shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa02bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa02rim)" stroke-width="3"/>
+<!-- Concept A: lowercase f whose stem is the text caret and whose crossbar is a selection -->
+<rect x="356" y="452" width="300" height="76" rx="14" fill="#2f81f7" opacity="0.28"/>
+<g filter="url(#if6f8fa02shadow)">
+  <path d="M 668 318 C 640 270 588 258 552 268 C 506 280 482 318 482 372 L 482 756" fill="none" stroke="url(#if6f8fa02ink)" stroke-width="66" stroke-linecap="round"/>
+  <rect x="380" y="466" width="248" height="48" rx="24" fill="url(#if6f8fa02blue)"/>
+</g>
+
+</svg>
+<svg x="736" y="50" width="32" height="32" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa03bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa03rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa03blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa03ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa03glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa03shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa03bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa03rim)" stroke-width="3"/>
+<!-- Concept A: lowercase f whose stem is the text caret and whose crossbar is a selection -->
+<rect x="356" y="452" width="300" height="76" rx="14" fill="#2f81f7" opacity="0.28"/>
+<g filter="url(#if6f8fa03shadow)">
+  <path d="M 668 318 C 640 270 588 258 552 268 C 506 280 482 318 482 372 L 482 756" fill="none" stroke="url(#if6f8fa03ink)" stroke-width="66" stroke-linecap="round"/>
+  <rect x="380" y="466" width="248" height="48" rx="24" fill="url(#if6f8fa03blue)"/>
+</g>
+
+</svg>
+<svg x="808" y="50" width="16" height="16" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa04bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa04rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa04blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa04ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa04glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa04shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa04bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa04rim)" stroke-width="3"/>
+<!-- Concept A: lowercase f whose stem is the text caret and whose crossbar is a selection -->
+<rect x="356" y="452" width="300" height="76" rx="14" fill="#2f81f7" opacity="0.28"/>
+<g filter="url(#if6f8fa04shadow)">
+  <path d="M 668 318 C 640 270 588 258 552 268 C 506 280 482 318 482 372 L 482 756" fill="none" stroke="url(#if6f8fa04ink)" stroke-width="66" stroke-linecap="round"/>
+  <rect x="380" y="466" width="248" height="48" rx="24" fill="url(#if6f8fa04blue)"/>
+</g>
+
+</svg>
+<rect x="0" y="454" width="864" height="454" fill="#f6f8fa"/>
+<text x="40" y="484" font-family="-apple-system,Helvetica" font-size="22" fill="#24292f">B · caret</text>
+<svg x="40" y="504" width="384" height="384" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa10bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa10rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa10blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa10ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa10glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa10shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa10bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa10rim)" stroke-width="3"/>
+<!-- Concept B: a single glowing caret at the end of a quiet line of text -->
+<g fill="#8b949e">
+  <rect x="236" y="330" width="300" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="410" width="380" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="490" width="250" height="34" rx="17" opacity="0.55"/>
+  <rect x="236" y="650" width="210" height="34" rx="17" opacity="0.30"/>
+</g>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="#58a6ff" filter="url(#if6f8fa10glow)" opacity="0.9"/>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="url(#if6f8fa10blue)"/>
+</svg>
+<svg x="464" y="504" width="128" height="128" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa11bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa11rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa11blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa11ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa11glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa11shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa11bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa11rim)" stroke-width="3"/>
+<!-- Concept B: a single glowing caret at the end of a quiet line of text -->
+<g fill="#8b949e">
+  <rect x="236" y="330" width="300" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="410" width="380" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="490" width="250" height="34" rx="17" opacity="0.55"/>
+  <rect x="236" y="650" width="210" height="34" rx="17" opacity="0.30"/>
+</g>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="#58a6ff" filter="url(#if6f8fa11glow)" opacity="0.9"/>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="url(#if6f8fa11blue)"/>
+</svg>
+<svg x="632" y="504" width="64" height="64" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa12bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa12rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa12blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa12ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa12glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa12shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa12bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa12rim)" stroke-width="3"/>
+<!-- Concept B: a single glowing caret at the end of a quiet line of text -->
+<g fill="#8b949e">
+  <rect x="236" y="330" width="300" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="410" width="380" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="490" width="250" height="34" rx="17" opacity="0.55"/>
+  <rect x="236" y="650" width="210" height="34" rx="17" opacity="0.30"/>
+</g>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="#58a6ff" filter="url(#if6f8fa12glow)" opacity="0.9"/>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="url(#if6f8fa12blue)"/>
+</svg>
+<svg x="736" y="504" width="32" height="32" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa13bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa13rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa13blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa13ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa13glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa13shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa13bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa13rim)" stroke-width="3"/>
+<!-- Concept B: a single glowing caret at the end of a quiet line of text -->
+<g fill="#8b949e">
+  <rect x="236" y="330" width="300" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="410" width="380" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="490" width="250" height="34" rx="17" opacity="0.55"/>
+  <rect x="236" y="650" width="210" height="34" rx="17" opacity="0.30"/>
+</g>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="#58a6ff" filter="url(#if6f8fa13glow)" opacity="0.9"/>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="url(#if6f8fa13blue)"/>
+</svg>
+<svg x="808" y="504" width="16" height="16" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa14bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa14rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa14blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa14ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa14glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa14shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa14bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa14rim)" stroke-width="3"/>
+<!-- Concept B: a single glowing caret at the end of a quiet line of text -->
+<g fill="#8b949e">
+  <rect x="236" y="330" width="300" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="410" width="380" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="490" width="250" height="34" rx="17" opacity="0.55"/>
+  <rect x="236" y="650" width="210" height="34" rx="17" opacity="0.30"/>
+</g>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="#58a6ff" filter="url(#if6f8fa14glow)" opacity="0.9"/>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="url(#if6f8fa14blue)"/>
+</svg>
+<rect x="0" y="908" width="864" height="454" fill="#f6f8fa"/>
+<text x="40" y="938" font-family="-apple-system,Helvetica" font-size="22" fill="#24292f">C · lines</text>
+<svg x="40" y="958" width="384" height="384" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa20bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa20rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa20blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa20ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa20glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa20shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa20bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa20rim)" stroke-width="3"/>
+<!-- Concept C: indented lines of code that read as a calm horizon; one line is selected -->
+<defs>
+  <linearGradient id="if6f8fa20glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.70"/></linearGradient>
+</defs>
+<g filter="url(#if6f8fa20shadow)">
+  <rect x="250" y="318" width="420" height="64" rx="32" fill="url(#if6f8fa20glass)" opacity="0.55"/>
+  <rect x="330" y="420" width="444" height="64" rx="32" fill="url(#if6f8fa20glass)" opacity="0.75"/>
+  <rect x="330" y="522" width="300" height="64" rx="32" fill="url(#if6f8fa20blue)"/>
+  <rect x="250" y="624" width="364" height="64" rx="32" fill="url(#if6f8fa20glass)" opacity="0.40"/>
+</g>
+<rect x="642" y="508" width="16" height="92" rx="8" fill="#ffffff"/>
+</svg>
+<svg x="464" y="958" width="128" height="128" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa21bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa21rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa21blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa21ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa21glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa21shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa21bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa21rim)" stroke-width="3"/>
+<!-- Concept C: indented lines of code that read as a calm horizon; one line is selected -->
+<defs>
+  <linearGradient id="if6f8fa21glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.70"/></linearGradient>
+</defs>
+<g filter="url(#if6f8fa21shadow)">
+  <rect x="250" y="318" width="420" height="64" rx="32" fill="url(#if6f8fa21glass)" opacity="0.55"/>
+  <rect x="330" y="420" width="444" height="64" rx="32" fill="url(#if6f8fa21glass)" opacity="0.75"/>
+  <rect x="330" y="522" width="300" height="64" rx="32" fill="url(#if6f8fa21blue)"/>
+  <rect x="250" y="624" width="364" height="64" rx="32" fill="url(#if6f8fa21glass)" opacity="0.40"/>
+</g>
+<rect x="642" y="508" width="16" height="92" rx="8" fill="#ffffff"/>
+</svg>
+<svg x="632" y="958" width="64" height="64" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa22bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa22rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa22blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa22ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa22glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa22shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa22bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa22rim)" stroke-width="3"/>
+<!-- Concept C: indented lines of code that read as a calm horizon; one line is selected -->
+<defs>
+  <linearGradient id="if6f8fa22glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.70"/></linearGradient>
+</defs>
+<g filter="url(#if6f8fa22shadow)">
+  <rect x="250" y="318" width="420" height="64" rx="32" fill="url(#if6f8fa22glass)" opacity="0.55"/>
+  <rect x="330" y="420" width="444" height="64" rx="32" fill="url(#if6f8fa22glass)" opacity="0.75"/>
+  <rect x="330" y="522" width="300" height="64" rx="32" fill="url(#if6f8fa22blue)"/>
+  <rect x="250" y="624" width="364" height="64" rx="32" fill="url(#if6f8fa22glass)" opacity="0.40"/>
+</g>
+<rect x="642" y="508" width="16" height="92" rx="8" fill="#ffffff"/>
+</svg>
+<svg x="736" y="958" width="32" height="32" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa23bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa23rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa23blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa23ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa23glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa23shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa23bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa23rim)" stroke-width="3"/>
+<!-- Concept C: indented lines of code that read as a calm horizon; one line is selected -->
+<defs>
+  <linearGradient id="if6f8fa23glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.70"/></linearGradient>
+</defs>
+<g filter="url(#if6f8fa23shadow)">
+  <rect x="250" y="318" width="420" height="64" rx="32" fill="url(#if6f8fa23glass)" opacity="0.55"/>
+  <rect x="330" y="420" width="444" height="64" rx="32" fill="url(#if6f8fa23glass)" opacity="0.75"/>
+  <rect x="330" y="522" width="300" height="64" rx="32" fill="url(#if6f8fa23blue)"/>
+  <rect x="250" y="624" width="364" height="64" rx="32" fill="url(#if6f8fa23glass)" opacity="0.40"/>
+</g>
+<rect x="642" y="508" width="16" height="92" rx="8" fill="#ffffff"/>
+</svg>
+<svg x="808" y="958" width="16" height="16" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="if6f8fa24bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="if6f8fa24rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="if6f8fa24blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="if6f8fa24ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="if6f8fa24glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="if6f8fa24shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#if6f8fa24bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#if6f8fa24rim)" stroke-width="3"/>
+<!-- Concept C: indented lines of code that read as a calm horizon; one line is selected -->
+<defs>
+  <linearGradient id="if6f8fa24glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.70"/></linearGradient>
+</defs>
+<g filter="url(#if6f8fa24shadow)">
+  <rect x="250" y="318" width="420" height="64" rx="32" fill="url(#if6f8fa24glass)" opacity="0.55"/>
+  <rect x="330" y="420" width="444" height="64" rx="32" fill="url(#if6f8fa24glass)" opacity="0.75"/>
+  <rect x="330" y="522" width="300" height="64" rx="32" fill="url(#if6f8fa24blue)"/>
+  <rect x="250" y="624" width="364" height="64" rx="32" fill="url(#if6f8fa24glass)" opacity="0.40"/>
+</g>
+<rect x="642" y="508" width="16" height="92" rx="8" fill="#ffffff"/>
+</svg>
+<rect x="0" y="1362" width="864" height="454" fill="#010409"/>
+<text x="40" y="1392" font-family="-apple-system,Helvetica" font-size="22" fill="#e6edf3">A · f + caret</text>
+<svg x="40" y="1412" width="384" height="384" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040900bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040900rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040900blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040900ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040900glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040900shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040900bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040900rim)" stroke-width="3"/>
+<!-- Concept A: lowercase f whose stem is the text caret and whose crossbar is a selection -->
+<rect x="356" y="452" width="300" height="76" rx="14" fill="#2f81f7" opacity="0.28"/>
+<g filter="url(#i01040900shadow)">
+  <path d="M 668 318 C 640 270 588 258 552 268 C 506 280 482 318 482 372 L 482 756" fill="none" stroke="url(#i01040900ink)" stroke-width="66" stroke-linecap="round"/>
+  <rect x="380" y="466" width="248" height="48" rx="24" fill="url(#i01040900blue)"/>
+</g>
+
+</svg>
+<svg x="464" y="1412" width="128" height="128" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040901bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040901rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040901blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040901ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040901glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040901shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040901bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040901rim)" stroke-width="3"/>
+<!-- Concept A: lowercase f whose stem is the text caret and whose crossbar is a selection -->
+<rect x="356" y="452" width="300" height="76" rx="14" fill="#2f81f7" opacity="0.28"/>
+<g filter="url(#i01040901shadow)">
+  <path d="M 668 318 C 640 270 588 258 552 268 C 506 280 482 318 482 372 L 482 756" fill="none" stroke="url(#i01040901ink)" stroke-width="66" stroke-linecap="round"/>
+  <rect x="380" y="466" width="248" height="48" rx="24" fill="url(#i01040901blue)"/>
+</g>
+
+</svg>
+<svg x="632" y="1412" width="64" height="64" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040902bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040902rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040902blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040902ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040902glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040902shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040902bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040902rim)" stroke-width="3"/>
+<!-- Concept A: lowercase f whose stem is the text caret and whose crossbar is a selection -->
+<rect x="356" y="452" width="300" height="76" rx="14" fill="#2f81f7" opacity="0.28"/>
+<g filter="url(#i01040902shadow)">
+  <path d="M 668 318 C 640 270 588 258 552 268 C 506 280 482 318 482 372 L 482 756" fill="none" stroke="url(#i01040902ink)" stroke-width="66" stroke-linecap="round"/>
+  <rect x="380" y="466" width="248" height="48" rx="24" fill="url(#i01040902blue)"/>
+</g>
+
+</svg>
+<svg x="736" y="1412" width="32" height="32" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040903bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040903rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040903blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040903ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040903glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040903shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040903bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040903rim)" stroke-width="3"/>
+<!-- Concept A: lowercase f whose stem is the text caret and whose crossbar is a selection -->
+<rect x="356" y="452" width="300" height="76" rx="14" fill="#2f81f7" opacity="0.28"/>
+<g filter="url(#i01040903shadow)">
+  <path d="M 668 318 C 640 270 588 258 552 268 C 506 280 482 318 482 372 L 482 756" fill="none" stroke="url(#i01040903ink)" stroke-width="66" stroke-linecap="round"/>
+  <rect x="380" y="466" width="248" height="48" rx="24" fill="url(#i01040903blue)"/>
+</g>
+
+</svg>
+<svg x="808" y="1412" width="16" height="16" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040904bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040904rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040904blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040904ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040904glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040904shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040904bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040904rim)" stroke-width="3"/>
+<!-- Concept A: lowercase f whose stem is the text caret and whose crossbar is a selection -->
+<rect x="356" y="452" width="300" height="76" rx="14" fill="#2f81f7" opacity="0.28"/>
+<g filter="url(#i01040904shadow)">
+  <path d="M 668 318 C 640 270 588 258 552 268 C 506 280 482 318 482 372 L 482 756" fill="none" stroke="url(#i01040904ink)" stroke-width="66" stroke-linecap="round"/>
+  <rect x="380" y="466" width="248" height="48" rx="24" fill="url(#i01040904blue)"/>
+</g>
+
+</svg>
+<rect x="0" y="1816" width="864" height="454" fill="#010409"/>
+<text x="40" y="1846" font-family="-apple-system,Helvetica" font-size="22" fill="#e6edf3">B · caret</text>
+<svg x="40" y="1866" width="384" height="384" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040910bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040910rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040910blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040910ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040910glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040910shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040910bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040910rim)" stroke-width="3"/>
+<!-- Concept B: a single glowing caret at the end of a quiet line of text -->
+<g fill="#8b949e">
+  <rect x="236" y="330" width="300" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="410" width="380" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="490" width="250" height="34" rx="17" opacity="0.55"/>
+  <rect x="236" y="650" width="210" height="34" rx="17" opacity="0.30"/>
+</g>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="#58a6ff" filter="url(#i01040910glow)" opacity="0.9"/>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="url(#i01040910blue)"/>
+</svg>
+<svg x="464" y="1866" width="128" height="128" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040911bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040911rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040911blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040911ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040911glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040911shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040911bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040911rim)" stroke-width="3"/>
+<!-- Concept B: a single glowing caret at the end of a quiet line of text -->
+<g fill="#8b949e">
+  <rect x="236" y="330" width="300" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="410" width="380" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="490" width="250" height="34" rx="17" opacity="0.55"/>
+  <rect x="236" y="650" width="210" height="34" rx="17" opacity="0.30"/>
+</g>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="#58a6ff" filter="url(#i01040911glow)" opacity="0.9"/>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="url(#i01040911blue)"/>
+</svg>
+<svg x="632" y="1866" width="64" height="64" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040912bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040912rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040912blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040912ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040912glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040912shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040912bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040912rim)" stroke-width="3"/>
+<!-- Concept B: a single glowing caret at the end of a quiet line of text -->
+<g fill="#8b949e">
+  <rect x="236" y="330" width="300" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="410" width="380" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="490" width="250" height="34" rx="17" opacity="0.55"/>
+  <rect x="236" y="650" width="210" height="34" rx="17" opacity="0.30"/>
+</g>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="#58a6ff" filter="url(#i01040912glow)" opacity="0.9"/>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="url(#i01040912blue)"/>
+</svg>
+<svg x="736" y="1866" width="32" height="32" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040913bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040913rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040913blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040913ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040913glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040913shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040913bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040913rim)" stroke-width="3"/>
+<!-- Concept B: a single glowing caret at the end of a quiet line of text -->
+<g fill="#8b949e">
+  <rect x="236" y="330" width="300" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="410" width="380" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="490" width="250" height="34" rx="17" opacity="0.55"/>
+  <rect x="236" y="650" width="210" height="34" rx="17" opacity="0.30"/>
+</g>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="#58a6ff" filter="url(#i01040913glow)" opacity="0.9"/>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="url(#i01040913blue)"/>
+</svg>
+<svg x="808" y="1866" width="16" height="16" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040914bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040914rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040914blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040914ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040914glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040914shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040914bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040914rim)" stroke-width="3"/>
+<!-- Concept B: a single glowing caret at the end of a quiet line of text -->
+<g fill="#8b949e">
+  <rect x="236" y="330" width="300" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="410" width="380" height="34" rx="17" opacity="0.30"/>
+  <rect x="300" y="490" width="250" height="34" rx="17" opacity="0.55"/>
+  <rect x="236" y="650" width="210" height="34" rx="17" opacity="0.30"/>
+</g>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="#58a6ff" filter="url(#i01040914glow)" opacity="0.9"/>
+<rect x="588" y="452" width="30" height="110" rx="15" fill="url(#i01040914blue)"/>
+</svg>
+<rect x="0" y="2270" width="864" height="454" fill="#010409"/>
+<text x="40" y="2300" font-family="-apple-system,Helvetica" font-size="22" fill="#e6edf3">C · lines</text>
+<svg x="40" y="2320" width="384" height="384" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040920bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040920rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040920blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040920ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040920glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040920shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040920bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040920rim)" stroke-width="3"/>
+<!-- Concept C: indented lines of code that read as a calm horizon; one line is selected -->
+<defs>
+  <linearGradient id="i01040920glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.70"/></linearGradient>
+</defs>
+<g filter="url(#i01040920shadow)">
+  <rect x="250" y="318" width="420" height="64" rx="32" fill="url(#i01040920glass)" opacity="0.55"/>
+  <rect x="330" y="420" width="444" height="64" rx="32" fill="url(#i01040920glass)" opacity="0.75"/>
+  <rect x="330" y="522" width="300" height="64" rx="32" fill="url(#i01040920blue)"/>
+  <rect x="250" y="624" width="364" height="64" rx="32" fill="url(#i01040920glass)" opacity="0.40"/>
+</g>
+<rect x="642" y="508" width="16" height="92" rx="8" fill="#ffffff"/>
+</svg>
+<svg x="464" y="2320" width="128" height="128" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040921bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040921rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040921blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040921ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040921glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040921shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040921bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040921rim)" stroke-width="3"/>
+<!-- Concept C: indented lines of code that read as a calm horizon; one line is selected -->
+<defs>
+  <linearGradient id="i01040921glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.70"/></linearGradient>
+</defs>
+<g filter="url(#i01040921shadow)">
+  <rect x="250" y="318" width="420" height="64" rx="32" fill="url(#i01040921glass)" opacity="0.55"/>
+  <rect x="330" y="420" width="444" height="64" rx="32" fill="url(#i01040921glass)" opacity="0.75"/>
+  <rect x="330" y="522" width="300" height="64" rx="32" fill="url(#i01040921blue)"/>
+  <rect x="250" y="624" width="364" height="64" rx="32" fill="url(#i01040921glass)" opacity="0.40"/>
+</g>
+<rect x="642" y="508" width="16" height="92" rx="8" fill="#ffffff"/>
+</svg>
+<svg x="632" y="2320" width="64" height="64" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040922bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040922rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040922blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040922ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040922glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040922shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040922bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040922rim)" stroke-width="3"/>
+<!-- Concept C: indented lines of code that read as a calm horizon; one line is selected -->
+<defs>
+  <linearGradient id="i01040922glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.70"/></linearGradient>
+</defs>
+<g filter="url(#i01040922shadow)">
+  <rect x="250" y="318" width="420" height="64" rx="32" fill="url(#i01040922glass)" opacity="0.55"/>
+  <rect x="330" y="420" width="444" height="64" rx="32" fill="url(#i01040922glass)" opacity="0.75"/>
+  <rect x="330" y="522" width="300" height="64" rx="32" fill="url(#i01040922blue)"/>
+  <rect x="250" y="624" width="364" height="64" rx="32" fill="url(#i01040922glass)" opacity="0.40"/>
+</g>
+<rect x="642" y="508" width="16" height="92" rx="8" fill="#ffffff"/>
+</svg>
+<svg x="736" y="2320" width="32" height="32" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040923bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040923rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040923blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040923ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040923glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040923shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040923bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040923rim)" stroke-width="3"/>
+<!-- Concept C: indented lines of code that read as a calm horizon; one line is selected -->
+<defs>
+  <linearGradient id="i01040923glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.70"/></linearGradient>
+</defs>
+<g filter="url(#i01040923shadow)">
+  <rect x="250" y="318" width="420" height="64" rx="32" fill="url(#i01040923glass)" opacity="0.55"/>
+  <rect x="330" y="420" width="444" height="64" rx="32" fill="url(#i01040923glass)" opacity="0.75"/>
+  <rect x="330" y="522" width="300" height="64" rx="32" fill="url(#i01040923blue)"/>
+  <rect x="250" y="624" width="364" height="64" rx="32" fill="url(#i01040923glass)" opacity="0.40"/>
+</g>
+<rect x="642" y="508" width="16" height="92" rx="8" fill="#ffffff"/>
+</svg>
+<svg x="808" y="2320" width="16" height="16" viewBox="0 0 1024 1024">
+<defs>
+  <linearGradient id="i01040924bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1c2330"/><stop offset="1" stop-color="#0d1117"/></linearGradient>
+  <linearGradient id="i01040924rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.04"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.10"/></linearGradient>
+  <linearGradient id="i01040924blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff"/><stop offset="1" stop-color="#2f81f7"/></linearGradient>
+  <linearGradient id="i01040924ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1d9"/></linearGradient>
+  <filter id="i01040924glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+  <filter id="i01040924shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="185" fill="url(#i01040924bg)"/>
+<rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="url(#i01040924rim)" stroke-width="3"/>
+<!-- Concept C: indented lines of code that read as a calm horizon; one line is selected -->
+<defs>
+  <linearGradient id="i01040924glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.70"/></linearGradient>
+</defs>
+<g filter="url(#i01040924shadow)">
+  <rect x="250" y="318" width="420" height="64" rx="32" fill="url(#i01040924glass)" opacity="0.55"/>
+  <rect x="330" y="420" width="444" height="64" rx="32" fill="url(#i01040924glass)" opacity="0.75"/>
+  <rect x="330" y="522" width="300" height="64" rx="32" fill="url(#i01040924blue)"/>
+  <rect x="250" y="624" width="364" height="64" rx="32" fill="url(#i01040924glass)" opacity="0.40"/>
+</g>
+<rect x="642" y="508" width="16" height="92" rx="8" fill="#ffffff"/>
+</svg>
+</svg>
