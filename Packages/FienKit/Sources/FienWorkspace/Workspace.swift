@@ -690,6 +690,9 @@ public final class Workspace: Identifiable {
         st.scrollPastEnd = s.scrollPastEnd
         st.cursorBlink = s.cursorBlink
         st.showGitGutter = s.gitGutter
+        // Takes effect only for Markdown documents (the view checks the language).
+        st.markdownLivePreview = s.markdownLivePreview
+        st.documentDirectory = doc?.url?.deletingLastPathComponent()
         return st
     }
 

@@ -111,9 +111,9 @@ struct PaneHeader<Trailing: View>: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.title3.weight(.semibold))
+                Text(title).font(.ui(.title3, weight: .semibold))
                 if let subtitle {
-                    Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                    Text(subtitle).font(.ui(.callout)).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 8)
@@ -131,9 +131,10 @@ struct ErrorText: View {
     let message: String
     var body: some View {
         Label(message, systemImage: "exclamationmark.triangle.fill")
-            .font(.callout)
+            .font(.ui(.callout))
             .foregroundStyle(.red)
             .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
+

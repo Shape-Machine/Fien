@@ -150,8 +150,7 @@ enum MainMenu {
         // View
         main.addItem(submenu("View", [
             cmd("show_command_palette"), sep(),
-            cmd("toggle_side_bar"), cmd("toggle_terminal"), cmd("new_terminal"), cmd("toggle_problems"), cmd("toggle_search_panel"),
-            cmd("toggle_markdown_preview"), sep(),
+            cmd("toggle_side_bar"), cmd("toggle_terminal"), cmd("new_terminal"), cmd("toggle_problems"), cmd("toggle_search_panel"), sep(),
             submenu("Layout", [cmd("layout_single"), cmd("layout_two_columns"), cmd("layout_three_columns"), cmd("layout_two_rows"),
                                sep(), cmd("split_right"), cmd("split_down")]),
             cmd("set_syntax"), cmd("set_indentation"), cmd("toggle_word_wrap"), sep(),

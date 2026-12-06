@@ -23,7 +23,9 @@ extension EditorView {
             gutterHover = inGutter
             setNeedsDisplay(NSRect(x: 0, y: 0, width: gutterWidth, height: bounds.height))
         }
-        (inGutter ? NSCursor.arrow : (foldPlaceholder(at: p) != nil ? NSCursor.pointingHand : NSCursor.iBeam)).set()
+        let hand = !inGutter && (foldPlaceholder(at: p) != nil || markdownCheckbox(at: p) != nil
+            || (event.modifierFlags.contains(.command) && markdownLink(at: p) != nil))
+        (inGutter ? NSCursor.arrow : (hand ? NSCursor.pointingHand : NSCursor.iBeam)).set()
         scheduleHover(at: p)
     }
 
@@ -90,6 +92,18 @@ extension EditorView {
             editor.toggleFold(line: f.header)
             setSelection(Selection(caret: editor.buffer.lineRange(f.header).upperBound), adding: nil)
             return
+        }
+
+        // Live preview: clicking a task checkbox toggles it; Cmd-clicking a link opens it.
+        if isMarkdownLive && event.clickCount == 1 && !flags.contains(.shift) && !flags.contains(.option) {
+            if !flags.contains(.command), let box = markdownCheckbox(at: p) {
+                toggleMarkdownTask(box)
+                return
+            }
+            if flags.contains(.command), let link = markdownLink(at: p) {
+                openMarkdownLink(link.url)
+                return
+            }
         }
 
         let off = offset(at: p)

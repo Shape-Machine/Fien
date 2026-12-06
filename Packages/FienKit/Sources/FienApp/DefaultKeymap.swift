@@ -105,7 +105,6 @@ enum DefaultKeymap {
         k("ctrl+shift+g", "show_changes")
         k("ctrl+`", "toggle_terminal")
         k("cmd+k cmd+m", "toggle_problems")
-        k("cmd+k v", "toggle_markdown_preview")
         k("cmd+alt+1", "set_layout", ["columns": "1"])
         k("cmd+alt+2", "set_layout", ["columns": "2"])
         k("cmd+alt+3", "set_layout", ["columns": "3"])

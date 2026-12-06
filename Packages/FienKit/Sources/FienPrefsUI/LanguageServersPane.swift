@@ -1,5 +1,6 @@
 import SwiftUI
 import FienSettings
+import FienTheme
 import FienLSP
 
 /// Main-actor state for the language server list (a class so `@Sendable` progress callbacks can
@@ -110,7 +111,7 @@ struct LanguageServersPane: View {
                 }
                 Section {
                     Text("A custom path overrides discovery for that server. Disabled servers are not started. Restart language servers to apply changes to running servers.")
-                        .font(.caption)
+                        .font(.ui(.caption))
                         .foregroundStyle(.secondary)
                 }
             }
@@ -146,8 +147,8 @@ struct ServerRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(def.name).font(.headline)
-                    Text(languagesText(def)).font(.caption).foregroundStyle(.secondary)
+                    Text(def.name).font(.ui(.headline))
+                    Text(languagesText(def)).font(.ui(.caption)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 Toggle("Enabled", isOn: Binding(
@@ -193,7 +194,7 @@ struct ServerRow: View {
                 }
             }
             if let homepage = def.homepage {
-                Link(homepage.absoluteString, destination: homepage).font(.caption)
+                Link(homepage.absoluteString, destination: homepage).font(.ui(.caption))
             }
         }
         .padding(.vertical, 2)
@@ -218,7 +219,7 @@ struct ServerRow: View {
             switch entry.status {
             case .notInstalled:
                 Label("Not installed", systemImage: "circle.dashed")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.ui(.callout)).foregroundStyle(.secondary)
             case .installed(let path, let source):
                 Label {
                     Text("Installed at \(path.path) (\(Self.sourceName(source)))")
@@ -228,7 +229,7 @@ struct ServerRow: View {
                 } icon: {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 }
-                .font(.callout)
+                .font(.ui(.callout))
             case .installing(let p):
                 progressRow(p)
             case .failed(let message):
@@ -241,7 +242,7 @@ struct ServerRow: View {
         HStack(spacing: 6) {
             ProgressView().controlSize(.small)
             Text("Installing… \(text)")
-                .font(.callout)
+                .font(.ui(.callout))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.tail)

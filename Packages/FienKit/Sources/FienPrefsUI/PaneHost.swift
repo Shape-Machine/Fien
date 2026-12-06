@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import FienTheme
 
 /// Shows the selected Settings pane. Each pane gets its own hosting view the first time it is
 /// shown and is kept afterwards, so switching back is a view swap rather than a rebuild of the
@@ -59,6 +60,7 @@ struct PaneHost: NSViewRepresentable {
         let key = PaneEnvironment(activeState: env.controlActiveState, colorScheme: env.colorScheme)
         let root = { (tab: PreferencesTab) in
             AnyView(Self.pane(for: tab, model: model)
+                .interfaceFont()
                 .environment(\.controlActiveState, key.activeState)
                 .environment(\.colorScheme, key.colorScheme))
         }

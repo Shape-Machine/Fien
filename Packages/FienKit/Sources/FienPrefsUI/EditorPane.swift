@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import FienSettings
+import FienTheme
 
 struct EditorPane: View {
     let model: PreferencesModel
@@ -65,7 +66,7 @@ struct EditorPane: View {
                     Text("Folding When a File Opens")
                 } footer: {
                     Text("Folds you make are remembered per file and win over these.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.ui(.caption)).foregroundStyle(.secondary)
                 }
                 Section("Editing") {
                     Toggle("Auto-close brackets and quotes", isOn: store.binding(\.autoCloseBrackets))

@@ -18,6 +18,11 @@ public struct EditorStyle: Equatable {
     public var scrollPastEnd: Bool = true
     public var cursorBlink: Bool = true
     public var showGitGutter: Bool = true
+    /// Render Markdown inline (Obsidian-style live preview). Only takes effect for documents
+    /// whose language is Markdown.
+    public var markdownLivePreview: Bool = false
+    /// Folder of the document, for resolving relative image paths in the live preview.
+    public var documentDirectory: URL?
     public init() {}
 }
 

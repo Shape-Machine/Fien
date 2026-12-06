@@ -10,7 +10,8 @@ struct ThemesPane: View {
     let model: PreferencesModel
 
     enum Page: String, CaseIterable { case browse = "Browse", installed = "Installed" }
-    @State private var page: Page = .browse
+    /// Remembered across Settings tabs and launches, so returning to Themes keeps the sub-tab.
+    @AppStorage("fien.settings.themes.page") private var page: Page = .browse
     @State private var message: String?
     @State private var errors: String?
     @State private var dropTargeted = false
@@ -33,7 +34,7 @@ struct ThemesPane: View {
                 .fixedSize()
                 Spacer()
                 if let message {
-                    Label(message, systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout).lineLimit(1)
+                    Label(message, systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.ui(.callout)).lineLimit(1)
                 }
             }
             .padding(.horizontal, 20)
@@ -114,7 +115,7 @@ struct BrowseThemesView: View {
                     }
                 }
                 .padding(.horizontal, 8)
-                .frame(height: 28)
+                .frame(minHeight: 28)
                 .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 Picker("", selection: $store.kind) {
                     ForEach(ThemeStore.KindFilter.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -164,7 +165,7 @@ struct BrowseThemesView: View {
     @ViewBuilder private var footer: some View {
         if let err = store.searchError {
             VStack(spacing: 8) {
-                Image(systemName: "wifi.exclamationmark").font(.title2).foregroundStyle(.secondary)
+                Image(systemName: "wifi.exclamationmark").font(.ui(.title2)).foregroundStyle(.secondary)
                 Text(err).foregroundStyle(.secondary)
                 Button("Try Again") { store.search() }
             }
@@ -207,7 +208,7 @@ struct ThemeCard: View {
                 } else if let err = store.previewErrors[entry.id] {
                     VStack(spacing: 4) {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
-                        Text(err).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(3)
+                        Text(err).font(.ui(.caption2)).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(3)
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -221,7 +222,7 @@ struct ThemeCard: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(entry.displayName).font(.callout.weight(.semibold)).lineLimit(1)
+                    Text(entry.displayName).font(.ui(.callout, weight: .semibold)).lineLimit(1)
                     Spacer(minLength: 4)
                     if store.isInstalled(entry.id) {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Installed")
@@ -234,7 +235,7 @@ struct ThemeCard: View {
                     Spacer(minLength: 4)
                     variantDots
                 }
-                .font(.caption)
+                .font(.ui(.caption))
                 .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
@@ -295,7 +296,7 @@ struct PreviewBar: View {
         let darks = variants.filter(\.isDark), lights = variants.filter { !$0.isDark }
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("Previewing").font(.caption).foregroundStyle(.secondary)
+                Text("Previewing").font(.ui(.caption)).foregroundStyle(.secondary)
                 if variants.count > 1 {
                     Picker("", selection: Binding(get: { theme.name }, set: { name in
                         if let t = variants.first(where: { $0.name == name }) { model.preview(t, entryID: entry.id) }
@@ -304,10 +305,10 @@ struct PreviewBar: View {
                     }
                     .labelsHidden().fixedSize()
                 } else {
-                    Text(theme.name).font(.callout.weight(.semibold))
+                    Text(theme.name).font(.ui(.callout, weight: .semibold))
                 }
             }
-            if let error { Text(error).font(.caption).foregroundStyle(.red).lineLimit(2) }
+            if let error { Text(error).font(.ui(.caption)).foregroundStyle(.red).lineLimit(2) }
             Spacer(minLength: 8)
             if working { ProgressView().controlSize(.small) }
             Button("Cancel") { model.cancelPreview() }
@@ -395,7 +396,7 @@ struct InstalledThemesView: View {
             if let error { Section { ErrorText(message: error) } }
             Section {
                 Text("Themes are stored in \(model.themes.userThemesDirectory.path).")
-                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    .font(.ui(.caption)).foregroundStyle(.secondary).textSelection(.enabled)
             }
         }
         .formStyle(.grouped)
@@ -430,8 +431,8 @@ struct ThemeRow<Trailing: View>: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.body.weight(.medium))
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(title).font(.ui(.body, weight: .medium))
+                    Text(subtitle).font(.ui(.caption)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 trailing()
@@ -467,9 +468,9 @@ struct FlowChips: View {
                             Circle().fill(Color(nsColor: (t?.background ?? .init(hex: "#808080")).nsColor))
                                 .overlay(Circle().strokeBorder(.separator, lineWidth: 0.5))
                                 .frame(width: 10, height: 10)
-                            Text(name).font(.caption)
-                            if name == current.themeDark { Image(systemName: "moon.fill").font(.caption2) }
-                            if name == current.themeLight { Image(systemName: "sun.max.fill").font(.caption2) }
+                            Text(name).font(.ui(.caption))
+                            if name == current.themeDark { Image(systemName: "moon.fill").font(.ui(.caption2)) }
+                            if name == current.themeLight { Image(systemName: "sun.max.fill").font(.ui(.caption2)) }
                         }
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(inUse ? AnyShapeStyle(.tint.opacity(0.2)) : AnyShapeStyle(.quaternary.opacity(0.5)), in: Capsule())

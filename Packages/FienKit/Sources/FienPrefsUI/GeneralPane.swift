@@ -1,5 +1,6 @@
 import SwiftUI
 import FienSettings
+import FienTheme
 
 struct GeneralPane: View {
     let model: PreferencesModel
@@ -27,7 +28,7 @@ struct GeneralPane: View {
                     Text("Files & Search")
                 } footer: {
                     Text("Comma-separated glob patterns. Press Return to apply.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.ui(.caption)).foregroundStyle(.secondary)
                 }
                 Section("Terminal") {
                     CommitTextField(title: "Shell", value: s.terminalShell, prompt: "Default ($SHELL)") {
@@ -42,7 +43,7 @@ struct GeneralPane: View {
                     Text("Large Files")
                 } footer: {
                     Text("Files above this size open without syntax highlighting or soft wrap.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.ui(.caption)).foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)

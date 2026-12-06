@@ -15,6 +15,14 @@ extension EditorView {
         let layout: RowLayout
         let top: CGFloat
         let isLastRowOfLine: Bool
+        /// Full row height (text plus images below it in the live preview).
+        var height: CGFloat
+        /// Height of the text part (caret, selection, current line).
+        var textHeight: CGFloat
+        /// Text baseline offset from `top`.
+        var baseline: CGFloat
+        /// Markdown live preview instructions for the row's line.
+        var deco: MDLineDeco? = nil
     }
 
     /// Everything `collectVisibleRows` depends on. Layout-affecting changes (theme, font, folds,
@@ -30,6 +38,8 @@ extension EditorView {
         let wrapWidth: Int?
         let tabSize: Int
         let lineHeight: CGFloat
+        /// Live preview state that changes row layout (-1 when off).
+        var markdown: Int = -1
     }
 
     struct GutterNumberKey: Hashable {
@@ -50,9 +60,14 @@ extension EditorView {
     }
 
     var visibleRowsKey: VisibleRowsKey {
-        VisibleRowsKey(version: editor.version, layoutGeneration: layoutCache.generation, highlightRevision: highlightRevision,
-                       hasHighlighter: highlighter != nil, scrollY: scrollY, size: bounds.size, rowCount: display.rowCount,
-                       wrapWidth: display.wrapWidth, tabSize: editor.config.tabSize, lineHeight: lineHeight)
+        var k = VisibleRowsKey(version: editor.version, layoutGeneration: layoutCache.generation, highlightRevision: highlightRevision,
+                               hasHighlighter: highlighter != nil, scrollY: scrollY, size: bounds.size, rowCount: display.rowCount,
+                               wrapWidth: display.wrapWidth, tabSize: editor.config.tabSize, lineHeight: lineHeight)
+        if let st = markdownState() {
+            if st.rawVersion != editor.version { markdownRefreshRaw() }
+            k.markdown = st.rawGeneration &* 1_000_003 &+ st.images.generation
+        }
+        return k
     }
 
     /// Visible rows, reused across redraws that don't change the text, layout or viewport
@@ -126,6 +141,8 @@ extension EditorView {
         var cachedStart = 0
         var cachedBreaks = DisplayMap.WrapBreaks(starts: [0], indent: 0)
         var lineSpans: [HighlightSpan] = []
+        let heights = markdownHeights()
+        var deco: MDLineDeco?
         for row in rows {
             let (line, sub) = display.location(ofRow: row)
             if line != cachedLine {
@@ -136,11 +153,23 @@ extension EditorView {
                 cachedBreaks = display.breaks(forLine: line, bytes: cachedBytes)
                 let lineEnd = cachedStart + cachedBytes.count
                 lineSpans = allSpans.filter { $0.range.lowerBound <= lineEnd && $0.range.upperBound > cachedStart }
+                deco = heights != nil ? markdownDeco(line: line, bytes: cachedBytes, bytesHash: cachedHash) : nil
             }
-            let layout = rowLayout(subrow: sub, bytes: cachedBytes, breaks: cachedBreaks, lineStart: cachedStart, spans: lineSpans, bytesHash: cachedHash)
+            let layout = rowLayout(subrow: sub, bytes: cachedBytes, breaks: cachedBreaks, lineStart: cachedStart, spans: lineSpans, bytesHash: cachedHash,
+                                   deco: deco)
             if !style.wordWrap { maxLineWidthSeen = max(maxLineWidthSeen, layout.width + layout.xOffset) }
-            result.append(VisibleRow(row: row, line: line, subrow: sub, lineStart: cachedStart, bytes: cachedBytes, breaks: cachedBreaks,
-                                     layout: layout, top: rowTop(row), isLastRowOfLine: sub >= cachedBreaks.starts.count - 1))
+            var vr = VisibleRow(row: row, line: line, subrow: sub, lineStart: cachedStart, bytes: cachedBytes, breaks: cachedBreaks,
+                                layout: layout, top: rowTop(row), isLastRowOfLine: sub >= cachedBreaks.starts.count - 1,
+                                height: lineHeight, textHeight: lineHeight, baseline: metrics.baseline, deco: deco)
+            if let heights {
+                let g = rowGeometry(row, heights)
+                vr.height = g.height
+                vr.textHeight = g.textHeight
+                if g.textHeight != lineHeight && g.textHeight > 0 {
+                    vr.baseline = floor((g.textHeight - (layout.ascent + layout.descent)) / 2 + layout.ascent)
+                }
+            }
+            result.append(vr)
         }
         return result
     }
@@ -155,8 +184,16 @@ extension EditorView {
         let allRows = cachedVisibleRows()
         // Only rows touching the dirty rect (padded by a row for strokes/markers that overhang).
         let pad = lineHeight
-        let idx = EditorView.rowIndices(intersecting: dirtyRect.minY - pad, dirtyRect.maxY + pad, count: allRows.count,
+        let idx: Range<Int>
+        if markdownStorage != nil && isMarkdownLive {
+            // Rows of different heights: scan (only the visible rows).
+            let lo = allRows.firstIndex { $0.top + $0.height >= dirtyRect.minY - pad } ?? allRows.count
+            let hi = allRows.lastIndex { $0.top <= dirtyRect.maxY + pad }.map { $0 + 1 } ?? lo
+            idx = lo < hi ? lo..<hi : lo..<lo
+        } else {
+            idx = EditorView.rowIndices(intersecting: dirtyRect.minY - pad, dirtyRect.maxY + pad, count: allRows.count,
                                         firstTop: allRows.first?.top ?? 0, lineHeight: lineHeight)
+        }
         let rows = Array(allRows[idx])
         let selections = editor.selections.all
         let focused = isFirstResponderCached && window?.isKeyWindow == true
@@ -173,9 +210,12 @@ extension EditorView {
             for s in selections where s.isEmpty { lines.insert(editor.buffer.line(at: s.head)) }
             ctx.setFillColor(theme.lineHighlight.cgColor)
             for r in rows where lines.contains(r.line) {
-                ctx.fill(NSRect(x: gw, y: r.top, width: bounds.width - gw, height: lineHeight))
+                ctx.fill(NSRect(x: gw, y: r.top, width: bounds.width - gw, height: r.textHeight))
             }
         }
+
+        // Live preview backgrounds (code blocks, inline code).
+        if markdownStorage != nil && isMarkdownLive { drawMarkdownBackgrounds(ctx, rows: rows, textX: textX) }
 
         // Rulers.
         if !style.rulers.isEmpty {
@@ -208,7 +248,7 @@ extension EditorView {
                 var x1 = textX + r.layout.x(forByte: max(lo, hi) - r.lineStart)
                 if continuesPastLine { x1 += metrics.charWidth * 0.6 }
                 if continuesPastRow { x1 = max(x1, textX + r.layout.xOffset + r.layout.width) }
-                ctx.fill(NSRect(x: x0, y: r.top, width: max(1, x1 - x0), height: lineHeight))
+                ctx.fill(NSRect(x: x0, y: r.top, width: max(1, x1 - x0), height: r.textHeight))
             }
         }
 
@@ -229,9 +269,12 @@ extension EditorView {
         // Text.
         ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         for r in rows {
-            ctx.textPosition = CGPoint(x: textX + r.layout.xOffset, y: r.top + metrics.baseline)
+            ctx.textPosition = CGPoint(x: textX + r.layout.xOffset, y: r.top + r.baseline)
             CTLineDraw(r.layout.ctLine, ctx)
         }
+
+        // Live preview overlays (quote bars, rules, checkboxes, tables, images).
+        if markdownStorage != nil && isMarkdownLive { drawMarkdownOverlays(ctx, rows: rows, textX: textX) }
 
         // Whitespace markers.
         if style.whitespace != .none { drawWhitespace(ctx, rows: rows, selections: selections, textX: textX) }
@@ -258,7 +301,8 @@ extension EditorView {
                     guard l >= lineLo && l <= lineHi else { continue }
                     let (row, x) = rowAndX(forOffset: s.head)
                     guard row >= firstRow.row && row <= lastRow.row else { continue }
-                    ctx.fill(NSRect(x: floor(textX + x) - 1, y: rowTop(row), width: 2, height: lineHeight))
+                    let g = rows.first { $0.row == row }
+                    ctx.fill(NSRect(x: floor(textX + x) - 1, y: g?.top ?? rowTop(row), width: 2, height: g?.textHeight ?? rowTextHeight(row)))
                 }
             }
         } else if !focused && window?.isKeyWindow == true {
@@ -290,9 +334,9 @@ extension EditorView {
         while idx < ranges.count && ranges[idx].lowerBound <= hi {
             let range = ranges[idx]
             idx += 1
-            for r in rows {
+            for r in rows where r.textHeight > 1 {
                 guard let (x0, x1) = xRange(r, range, textX: textX) else { continue }
-                let rect = NSRect(x: x0, y: r.top + 1, width: x1 - x0, height: lineHeight - 2)
+                let rect = NSRect(x: x0, y: r.top + 1, width: x1 - x0, height: r.textHeight - 2)
                 let path = CGPath(roundedRect: rect, cornerWidth: 3, cornerHeight: 3, transform: nil)
                 if let fill {
                     ctx.setFillColor(fill.cgColor)
@@ -326,7 +370,7 @@ extension EditorView {
             while CGFloat(level * tab) < CGFloat(indent) + 0.5 && level < 40 {
                 let x = floor(textX + CGFloat(level) * step - step + 0.5)
                 if level > 0 && level * tab <= indent - (blank ? 0 : 1) + 1 {
-                    ctx.fill(NSRect(x: x, y: r.top, width: 1, height: lineHeight))
+                    ctx.fill(NSRect(x: x, y: r.top, width: 1, height: r.height))
                 }
                 level += 1
             }
@@ -345,7 +389,7 @@ extension EditorView {
                 if !all && !selections.contains(where: { !$0.isEmpty && $0.range.contains(off) }) { continue }
                 let x0 = textX + r.layout.x(forByte: i)
                 let x1 = textX + r.layout.x(forByte: i + 1)
-                let cy = r.top + lineHeight / 2
+                let cy = r.top + r.textHeight / 2
                 if b == 32 {
                     ctx.fillEllipse(in: NSRect(x: (x0 + x1) / 2 - 1, y: cy - 1, width: 2, height: 2))
                 } else {
@@ -367,14 +411,14 @@ extension EditorView {
         let attr = NSAttributedString(string: label, attributes: [.font: metrics.font, .foregroundColor: theme.foldPlaceholder.nsColor])
         let line = CTLineCreateWithAttributedString(attr)
         let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
-        return (f, line, NSRect(x: x, y: r.top + 2, width: w + 6, height: lineHeight - 4))
+        return (f, line, NSRect(x: x, y: r.top + 2, width: w + 6, height: r.textHeight - 4))
     }
 
     /// The fold whose placeholder is under `p` (view coordinates), if any.
     func foldPlaceholder(at p: NSPoint) -> Fold? {
         guard p.x >= gutterWidth else { return nil }
         let textX = textOriginX - scrollX
-        for r in cachedVisibleRows() where p.y >= r.top && p.y < r.top + lineHeight {
+        for r in cachedVisibleRows() where p.y >= r.top && p.y < r.top + r.height {
             if let ph = foldPlaceholder(for: r, textX: textX), ph.rect.insetBy(dx: -2, dy: -2).contains(p) { return ph.fold }
         }
         return nil
@@ -387,7 +431,7 @@ extension EditorView {
             ctx.addPath(CGPath(roundedRect: ph.rect, cornerWidth: 4, cornerHeight: 4, transform: nil))
             ctx.fillPath()
             ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-            ctx.textPosition = CGPoint(x: ph.rect.minX + 3, y: r.top + metrics.baseline)
+            ctx.textPosition = CGPoint(x: ph.rect.minX + 3, y: r.top + r.baseline)
             CTLineDraw(ph.line, ctx)
         }
     }
@@ -408,23 +452,23 @@ extension EditorView {
             }
             var range = d.range
             if range.isEmpty { range = range.lowerBound..<(range.lowerBound + 1) }
-            for r in rows {
+            for r in rows where r.textHeight > 1 {
                 guard let (x0, x1) = xRange(r, range, textX: textX) else { continue }
                 if d.severity == .hint {
                     ctx.setFillColor(color.withAlpha(0.6).cgColor)
                     var x = x0
-                    while x < x1 { ctx.fill(NSRect(x: x, y: r.top + lineHeight - 2, width: 1, height: 1)); x += 3 }
+                    while x < x1 { ctx.fill(NSRect(x: x, y: r.top + r.textHeight - 2, width: 1, height: 1)); x += 3 }
                 } else {
-                    drawWave(ctx, from: x0, to: max(x1, x0 + metrics.charWidth), y: r.top + lineHeight - 2.5, color: color)
+                    drawWave(ctx, from: x0, to: max(x1, x0 + metrics.charWidth), y: r.top + r.textHeight - 2.5, color: color)
                 }
             }
         }
         for range in decorations.spellErrors {
-            for r in rows {
+            for r in rows where r.textHeight > 1 {
                 guard let (x0, x1) = xRange(r, range, textX: textX) else { continue }
                 ctx.setFillColor(theme.diagnosticError.withAlpha(0.85).cgColor)
                 var x = x0
-                while x < x1 { ctx.fillEllipse(in: NSRect(x: x, y: r.top + lineHeight - 3, width: 2, height: 2)); x += 3.5 }
+                while x < x1 { ctx.fillEllipse(in: NSRect(x: x, y: r.top + r.textHeight - 3, width: 2, height: 2)); x += 3.5 }
             }
         }
     }
@@ -449,9 +493,9 @@ extension EditorView {
 
     func drawUnderline(_ ctx: CGContext, rows: [VisibleRow], range: Range<Int>, color: ThemeColor, thick: Bool, textX: CGFloat) {
         ctx.setFillColor(color.cgColor)
-        for r in rows {
+        for r in rows where r.textHeight > 1 {
             guard let (x0, x1) = xRange(r, range, textX: textX) else { continue }
-            ctx.fill(NSRect(x: x0, y: r.top + lineHeight - 3, width: x1 - x0, height: thick ? 2 : 1))
+            ctx.fill(NSRect(x: x0, y: r.top + r.textHeight - 3, width: x1 - x0, height: thick ? 2 : 1))
         }
     }
 
@@ -480,18 +524,18 @@ extension EditorView {
             if style.showLineNumbers {
                 let active = caretLines.contains(r.line)
                 let (line, w) = gutterNumberLine(r.line + 1, active: active, font: numberFont)
-                ctx.textPosition = CGPoint(x: foldX - 4 - w, y: r.top + metrics.baseline)
+                ctx.textPosition = CGPoint(x: foldX - 4 - w, y: r.top + r.baseline)
                 CTLineDraw(line, ctx)
             }
             // Fold chevrons: always for folded lines, on hover for foldable ones.
             let folded = display.fold(atHeader: r.line) != nil
             if folded || (gutterHover && cachedIsFoldable(r.line)) {
-                drawChevron(ctx, x: foldX + 3, y: r.top + lineHeight / 2, expanded: !folded, color: folded ? theme.accent : theme.gutterForeground)
+                drawChevron(ctx, x: foldX + 3, y: r.top + r.textHeight / 2, expanded: !folded, color: folded ? theme.accent : theme.gutterForeground)
             }
             if let sev = diagByLine[r.line] {
                 let c: ThemeColor = sev == .error ? theme.diagnosticError : sev == .warning ? theme.diagnosticWarning : theme.diagnosticInfo
                 ctx.setFillColor(c.cgColor)
-                ctx.fillEllipse(in: NSRect(x: 4, y: r.top + lineHeight / 2 - 3, width: 6, height: 6))
+                ctx.fillEllipse(in: NSRect(x: 4, y: r.top + r.textHeight / 2 - 3, width: 6, height: 6))
             }
         }
 
@@ -505,14 +549,14 @@ extension EditorView {
                     let color = m.kind == .added ? theme.gitAdded : theme.gitModified
                     ctx.setFillColor(color.cgColor)
                     for r in rows where m.lines.contains(r.line) {
-                        ctx.fill(NSRect(x: x, y: r.top, width: 3, height: lineHeight))
+                        ctx.fill(NSRect(x: x, y: r.top, width: 3, height: r.height))
                     }
                 case .deleted:
                     ctx.setFillColor(theme.gitDeleted.cgColor)
                     let line = m.lines.lowerBound
                     let y: CGFloat
                     if let r = rows.first(where: { $0.line == line && $0.subrow == 0 }) { y = r.top }
-                    else if let r = rows.last(where: { $0.line == line - 1 }) { y = r.top + lineHeight }
+                    else if let r = rows.last(where: { $0.line == line - 1 }) { y = r.top + r.height }
                     else { continue }
                     let p = CGMutablePath()
                     p.move(to: CGPoint(x: x - 2, y: y - 4))

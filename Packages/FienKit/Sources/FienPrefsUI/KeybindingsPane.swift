@@ -1,5 +1,6 @@
 import SwiftUI
 import FienSettings
+import FienTheme
 
 struct KeybindingsPane: View {
     let model: PreferencesModel
@@ -52,10 +53,10 @@ struct KeybindingsPane: View {
     private var caption: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("To change a binding, add an entry to keymap.json; it overrides the defaults. Prefix a command with “-” to remove a default binding.")
-                .font(.caption)
+                .font(.ui(.caption))
                 .foregroundStyle(.secondary)
             Text(#"{ "keys": "cmd+shift+d", "command": "duplicate_line", "when": "editorFocus" }"#)
-                .font(.system(.caption, design: .monospaced))
+                .font(.uiMonospaced(10))
                 .textSelection(.enabled)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)

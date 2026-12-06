@@ -56,15 +56,29 @@ import Testing
     }
 }
 
-@Suite struct MarkdownRemoteImagesSettingTests {
-    @Test func defaultsOffAndParses() throws {
-        #expect(Settings().markdownPreviewRemoteImages == false)
-        #expect(Settings.jsonKey(for: \Settings.markdownPreviewRemoteImages) == "markdown_preview_remote_images")
-        let s = try Settings.parse(Data(#"{ "markdown_preview_remote_images": true }"#.utf8))
-        #expect(s.markdownPreviewRemoteImages)
-        let wrong = try Settings.parse(Data(#"{ "markdown_preview_remote_images": "yes" }"#.utf8))
-        #expect(wrong.markdownPreviewRemoteImages == false)
-        #expect(Settings.defaultFileContents.contains("\"markdown_preview_remote_images\": false"))
+@Suite struct MarkdownLivePreviewSettingTests {
+    @Test func defaultsOnAndParses() throws {
+        #expect(Settings().markdownLivePreview == true)
+        #expect(Settings.jsonKey(for: \Settings.markdownLivePreview) == "markdown_live_preview")
+        let s = try Settings.parse(Data(#"{ "markdown_live_preview": false }"#.utf8))
+        #expect(s.markdownLivePreview == false)
+        let wrong = try Settings.parse(Data(#"{ "markdown_live_preview": "no" }"#.utf8))
+        #expect(wrong.markdownLivePreview == true)
+        #expect(Settings.defaultFileContents.contains("\"markdown_live_preview\": true"))
+        // Per-language override works like any other key.
+        let lang = try Settings.parse(Data(#"{ "[markdown]": { "markdown_live_preview": false } }"#.utf8))
+        #expect(lang.resolved(forLanguage: "markdown").markdownLivePreview == false)
+    }
+
+    /// Settings files written for the removed HTML preview still load: the old keys are kept as
+    /// unknown keys (and written back), never an error.
+    @Test func retiredPreviewKeysAreTolerated() throws {
+        let s = try Settings.parse(Data(#"{ "markdown_preview_font_size": 18, "markdown_preview_remote_images": true, "tab_size": 2 }"#.utf8))
+        #expect(s.tabSize == 2)
+        #expect(s.unknownKeys["markdown_preview_font_size"] != nil)
+        #expect(s.unknownKeys["markdown_preview_remote_images"] != nil)
+        #expect(!Settings.knownKeys.contains("markdown_preview_font_size"))
+        #expect(!Settings.defaultFileContents.contains("markdown_preview_remote_images"))
     }
 }
 
@@ -102,10 +116,10 @@ import Testing
     @Test func successfulUpdateCommits() throws {
         let url = try tempFile()
         let store = SettingsStore(fileURL: url)
-        store.update(\.markdownPreviewRemoteImages, true)
-        #expect(store.settings.markdownPreviewRemoteImages)
+        store.update(\.markdownLivePreview, false)
+        #expect(store.settings.markdownLivePreview == false)
         let text = try String(contentsOf: url, encoding: .utf8)
-        #expect(text.contains("\"markdown_preview_remote_images\": true"))
+        #expect(text.contains("\"markdown_live_preview\": false"))
     }
 }
 

@@ -36,7 +36,6 @@ final class WindowUIState {
     var palette: PaletteMode?
     var paletteSerial = 0
     var focusSidebarRequest = 0
-    var markdownPreview: Set<UUID> = []
     /// Bumped on selection/caret changes so the status bar refreshes.
     var selectionRevision = 0
     /// Bumped when per-view decorations change (find/spell/word highlights).
@@ -93,7 +92,8 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
         win.center()
         super.init(window: win)
         win.delegate = self
-        let hosting = NSHostingView(rootView: RootView(controller: self))
+        // The interface font is the default for all chrome text (views may still set their own `.ui` size).
+        let hosting = NSHostingView(rootView: RootView(controller: self).interfaceFont())
         // Content starts at the very top: the tab row shares the title bar strip with the traffic lights.
         hosting.safeAreaRegions = []
         win.contentView = hosting

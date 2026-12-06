@@ -29,6 +29,9 @@ public struct FoldOnOpen: Sendable, Hashable {
     }
 }
 
+/// How a diff tab lays out its two sides: two columns, or one column with removed lines above added ones.
+public enum DiffLayoutMode: String, Codable, Sendable, CaseIterable { case sideBySide = "side_by_side", unified }
+
 /// Which side of the window the file sidebar sits on.
 public enum SidebarPosition: String, Codable, Sendable, CaseIterable { case left, right }
 
@@ -96,9 +99,9 @@ public struct Settings: Sendable, Hashable {
     public var fileAssociations: FileAssociations = FileAssociations()
     // Prose
     public var spellCheck: Bool = true
-    public var markdownPreviewFontSize: Double = 15
-    /// Load http(s) images in the Markdown preview (off so untrusted READMEs can't track you).
-    public var markdownPreviewRemoteImages: Bool = false
+    /// Render Markdown inline while editing (headings, emphasis, links, images, tables...);
+    /// the raw syntax shows on the lines with a caret or selection.
+    public var markdownLivePreview: Bool = true
     // Terminal
     public var terminalShell: String = ""       // "" = $SHELL
     public var terminalFontSize: Double = 12
@@ -110,6 +113,7 @@ public struct Settings: Sendable, Hashable {
     public var lsp: [String: LSPServerOverride] = [:]
     // Misc
     public var gitGutter: Bool = true
+    public var diffLayout: DiffLayoutMode = .sideBySide
     public var completionAutoTrigger: Bool = true
     public var wordCompletion: Bool = true
 
@@ -262,8 +266,7 @@ public struct Settings: Sendable, Hashable {
         field("respect_gitignore", \.respectGitignore),
         field("file_associations", \.fileAssociations),
         field("spell_check", \.spellCheck),
-        field("markdown_preview_font_size", \.markdownPreviewFontSize),
-        field("markdown_preview_remote_images", \.markdownPreviewRemoteImages),
+        field("markdown_live_preview", \.markdownLivePreview),
         field("terminal_shell", \.terminalShell),
         field("terminal_font_size", \.terminalFontSize),
         field("large_file_threshold_mb", \.largeFileThresholdMB),
@@ -271,6 +274,7 @@ public struct Settings: Sendable, Hashable {
         field("lsp_max_file_mb", \.lspMaxFileMB),
         field("lsp", \.lsp),
         field("git_gutter", \.gitGutter),
+        field("diff_layout", \.diffLayout),
         field("completion_auto_trigger", \.completionAutoTrigger),
         field("word_completion", \.wordCompletion),
     ]
@@ -405,6 +409,18 @@ extension Dictionary: SettingValue where Key == String, Value == LSPServerOverri
             return .object(d)
         })
     }
+}
+
+extension DiffLayoutMode: SettingValue {
+    init?(jsonValue v: JSONValue) {
+        guard let s = v.stringValue?.lowercased() else { return nil }
+        switch s {
+        case "side_by_side", "side-by-side", "sidebyside", "split": self = .sideBySide
+        case "unified", "inline": self = .unified
+        default: return nil
+        }
+    }
+    var jsonValue: JSONValue { .string(rawValue) }
 }
 
 extension TabPlacement: SettingValue {

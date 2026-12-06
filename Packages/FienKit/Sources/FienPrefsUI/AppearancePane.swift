@@ -58,7 +58,7 @@ struct AppearancePane: View {
                     }
                     NumberRow(title: "Size", value: store.binding(\.uiFontSize), range: 9...24, step: 0.5, fractionDigits: 1)
                     Text("Used by the sidebar, tabs, command palette, status and find bar. The editor font is under Editor.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.ui(.caption)).foregroundStyle(.secondary)
                 }
                 Section("Themes") {
                     themePicker("Light appearance", value: s.themeLight, names: names, keyPath: \.themeLight)
@@ -121,7 +121,7 @@ struct ThemeSwatch: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).font(.ui(.caption)).foregroundStyle(.secondary)
             if let theme {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 0) {
@@ -138,7 +138,7 @@ struct ThemeSwatch: View {
                         chip(theme.selection)
                         chip(theme.caret)
                         Spacer()
-                        Text(theme.name).font(.caption2).foregroundStyle(Color(nsColor: theme.gutterForeground.nsColor))
+                        Text(theme.name).font(.ui(.caption2)).foregroundStyle(Color(nsColor: theme.gutterForeground.nsColor))
                     }
                 }
                 .padding(10)
@@ -147,7 +147,7 @@ struct ThemeSwatch: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
             } else {
                 Text("Theme not found")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.ui(.callout)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
             }

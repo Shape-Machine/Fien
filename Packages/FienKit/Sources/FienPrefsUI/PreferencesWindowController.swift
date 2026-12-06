@@ -150,6 +150,9 @@ struct PreferencesRootView: View {
 
     private var visibleTabs: [PreferencesTab] { PreferencesTab.allCases.filter { $0.matches(query) } }
 
+    /// Grows the section list with the interface font (never below its 13pt layout).
+    private var scale: CGFloat { max(1, InterfaceFont.shared.scale) }
+
     var body: some View {
         // A plain split (not NavigationSplitView), so it can live inside an editor tab
         // without adding a toolbar to the window.
@@ -165,7 +168,7 @@ struct PreferencesRootView: View {
                     }
                 }
                 .padding(.horizontal, 8)
-                .frame(height: 28)
+                .frame(height: 28 * scale)
                 .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
                 VStack(spacing: 2) {
@@ -175,7 +178,7 @@ struct PreferencesRootView: View {
                             Label(tab.title, systemImage: tab.systemImage)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.horizontal, 8)
-                                .frame(height: 28)
+                                .frame(height: 28 * scale)
                                 .background(selected ? AnyShapeStyle(.tint.opacity(0.25)) : AnyShapeStyle(.clear),
                                             in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 .contentShape(Rectangle())
@@ -183,17 +186,17 @@ struct PreferencesRootView: View {
                         .buttonStyle(.plain)
                     }
                     if visibleTabs.isEmpty {
-                        Text("No matching settings").foregroundStyle(.secondary).font(.callout).padding(.top, 8)
+                        Text("No matching settings").foregroundStyle(.secondary).font(.ui(.callout)).padding(.top, 8)
                     }
                 }
                 Spacer(minLength: 0)
                 Button("Edit settings.json", systemImage: "curlybraces") { model.onOpenFile(model.settings.fileURL) }
                     .buttonStyle(.borderless)
-                    .font(.callout)
+                    .font(.ui(.callout))
                     .lineLimit(1)
             }
             .padding(12)
-            .frame(width: 210)
+            .frame(width: 210 * scale)
             Divider()
             PaneHost(model: model, selected: model.selectedTab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -202,5 +205,6 @@ struct PreferencesRootView: View {
             if let first = visibleTabs.first, !visibleTabs.contains(model.selectedTab) { model.selectedTab = first }
         }
         .onSubmit { if let first = visibleTabs.first { model.selectedTab = first } }
+        .interfaceFont()
     }
 }

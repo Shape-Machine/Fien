@@ -22,7 +22,7 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !controller.workspace.folders.isEmpty { modePicker }
+            // The Files / Changes switch sits in the title bar strip (RootView), not here.
             if controller.ui.sidebarMode == .changes && !controller.workspace.folders.isEmpty {
                 ChangesView(controller: controller, rowHeight: rowHeight)
             } else {
@@ -31,8 +31,8 @@ struct SidebarView: View {
         }
     }
 
-    /// Files / Changes switch at the top of the sidebar.
-    private var modePicker: some View {
+    /// Files / Changes switch, shown in the title bar strip above the sidebar.
+    static func modePicker(_ controller: WorkspaceWindowController) -> some View {
         let changed = controller.gitFolders.reduce(0) { $0 + $1.git.changedCount }
         let mode = Binding(get: { controller.ui.sidebarMode }, set: { controller.ui.sidebarMode = $0 })
         return Picker("Sidebar", selection: mode) {
@@ -42,8 +42,6 @@ struct SidebarView: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .controlSize(.small)
-        .padding(.horizontal, 10)
-        .padding(.bottom, 6)
         .help("Files (⌘K ⌘B) / Changes (⌃⇧G)")
     }
 
@@ -90,6 +88,9 @@ struct SidebarView: View {
                                     .listRowSeparator(.hidden)
                                     .listRowBackground(Color.clear)
                                     .tag(row.node.url)
+                                    .simultaneousGesture(TapGesture(count: 2).onEnded {
+                                        if row.node.isDirectory { tree.toggle(row.node) }
+                                    })
                                     .contextMenu { menu(for: row.node, tree: tree) }
                             }
                         }
@@ -102,7 +103,8 @@ struct SidebarView: View {
                 .scrollContentBackground(.hidden)
                 .focused($listFocused)
                 .onChange(of: selection) { old, url in
-                    // A click opens files and toggles folders. Keyboard moves (↑/↓) only select.
+                    // A click opens files; folders only toggle from their chevron or a double click.
+                    // Keyboard moves (↑/↓) only select.
                     let event = NSApp.currentEvent
                     let isClick = Self.isMouseEvent(event, in: controller.window)
                     // The list selects its first row by itself when it gets focus; don't leave a
@@ -112,9 +114,9 @@ struct SidebarView: View {
                         return
                     }
                     guard isClick, let url else { return }
-                    if let folder = header(url) { ws.setFolder(folder, collapsed: !folder.isCollapsed); return }
-                    guard let (node, tree) = find(url) else { return }
-                    if node.isDirectory { tree.toggle(node) } else { controller.openFile(url) }
+                    if header(url) != nil { return }
+                    guard let (node, _) = find(url), !node.isDirectory else { return }
+                    controller.openFile(url)
                 }
                 .onKeyPress(.rightArrow) {
                     // → expands a folder; on an expanded folder it moves to the first child.
@@ -178,6 +180,8 @@ struct SidebarView: View {
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(folder.isCollapsed ? 0 : 90))
                     .frame(width: 12)
+                    .contentShape(Rectangle())
+                    .onTapGesture { ws.setFolder(folder, collapsed: !folder.isCollapsed) }
             }
             Text(folder.name).font(.ui(12, weight: .semibold)).lineLimit(1)
             if let branch = folder.git.branch {
@@ -191,6 +195,9 @@ struct SidebarView: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            if collapsible { ws.setFolder(folder, collapsed: !folder.isCollapsed) }
+        })
         .help(folder.url.path)
         .contextMenu {
             Button("Add Folder to Project…") { controller.app.commands.run("add_folder", window: controller) }

@@ -1,5 +1,4 @@
 import AppKit
-import WebKit
 import Observation
 import FienIPC
 import FienLSP
@@ -133,19 +132,8 @@ public final class AppController: NSObject, NSApplicationDelegate {
     private func debugDump(_ v: NSView?, depth: Int) {
         guard let v, depth < 60 else { return }
         let name = String(describing: type(of: v))
-        if name.contains("WKWebView") || name.contains("Terminal") || name.contains("EditorContainer") {
+        if name.contains("Terminal") || name.contains("EditorContainer") {
             FileHandle.standardError.write("DUMP \(depth) \(name) frame=\(v.convert(v.bounds, to: nil)) hidden=\(v.isHiddenOrHasHiddenAncestor) alpha=\(v.alphaValue)\n".data(using: .utf8)!)
-            let dir = ProcessInfo.processInfo.environment["FIEN_DEBUG_DIR"] ?? NSTemporaryDirectory()
-            if let wk = v as? WKWebView {
-                wk.takeSnapshot(with: nil) { img, _ in
-                    if let img, let t = img.tiffRepresentation, let r = NSBitmapImageRep(data: t) {
-                        try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir + "/web.png"))
-                    }
-                }
-                wk.evaluateJavaScript("document.body ? document.body.innerText.length + ' ' + getComputedStyle(document.body).color : 'nobody'") { r, e in
-                    FileHandle.standardError.write("DUMP js=\(String(describing: r)) err=\(String(describing: e))\n".data(using: .utf8)!)
-                }
-            }
         }
         for s in v.subviews { debugDump(s, depth: depth + 1) }
     }

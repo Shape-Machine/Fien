@@ -4,6 +4,7 @@ import FienBuffer
 import FienEditor
 import FienEditorView
 import FienGit
+import FienSettings
 import FienSyntax
 import FienTheme
 import FienWorkspace
@@ -17,6 +18,11 @@ final class DiffModel {
     private(set) var spec: DiffSpec
     private(set) var rows: [DiffRow] = []
     private(set) var hunks: [DiffHunk] = []
+    /// Two columns, or one column with removed lines above added ones (the `diff_layout` setting).
+    private(set) var layout: DiffLayoutMode = .sideBySide
+    /// The row at the top of the view when it was last taken off screen (restored when shown again,
+    /// in either layout).
+    @ObservationIgnored var scrollAnchor: (row: DiffRow, offset: CGFloat)?
     /// Shown instead of rows: "No changes", "Binary file", an error.
     private(set) var message: String?
     var selection = LineSelection() { didSet { if selection != oldValue { revision += 1 } } }
@@ -182,8 +188,17 @@ final class DiffModel {
     }
 
     private func rebuildRows() {
-        rows = DiffLayout.rows(oldCount: oldLines.count, newCount: newLines.count, hunks: hunks, expanded: expanded)
+        rows = layout == .unified
+            ? DiffLayout.unifiedRows(oldCount: oldLines.count, newCount: newLines.count, hunks: hunks, expanded: expanded)
+            : DiffLayout.rows(oldCount: oldLines.count, newCount: newLines.count, hunks: hunks, expanded: expanded)
         revision += 1
+    }
+
+    /// Switches between side-by-side and unified rows (the selection's line numbers stay valid).
+    func setLayout(_ l: DiffLayoutMode) {
+        guard l != layout else { return }
+        layout = l
+        if !rows.isEmpty { rebuildRows() }
     }
 
     func expandFold(at oldStart: Int) {
@@ -263,7 +278,7 @@ final class DiffModel {
 
 // MARK: Page
 
-/// A diff tab: a bar with the comparison and file actions, and the side-by-side rows.
+/// A diff tab: a bar with the comparison and file actions, and the rows (side by side or unified).
 struct DiffPage: View {
     let controller: WorkspaceWindowController
     let doc: Document
@@ -273,6 +288,7 @@ struct DiffPage: View {
     var body: some View {
         let spec = model.spec
         let rev = model.git?.statusRevision ?? 0
+        let layout = controller.app.settings.settings.diffLayout
         let _ = model.revision
         VStack(spacing: 0) {
             bar(spec)
@@ -296,7 +312,8 @@ struct DiffPage: View {
             }
         }
         .background(colors.background)
-        .onAppear { model.update(spec: doc.diff ?? spec); model.reload() }
+        .onAppear { model.setLayout(layout); model.update(spec: doc.diff ?? spec); model.reload() }
+        .onChange(of: layout) { _, l in model.setLayout(l) }
         .onChange(of: doc.diff) { _, s in if let s { model.update(spec: s) } }
         .onChange(of: rev) { _, _ in model.reload() }
     }
@@ -336,6 +353,7 @@ struct DiffPage: View {
                 case .commit:
                     EmptyView()
                 }
+                layoutPicker
                 iconButton("clock.arrow.circlepath", "File History") { controller.showFileHistory(spec.fileURL) }
                 iconButton("doc.text", "Open File") { _ = controller.openFile(spec.fileURL) }
                     .disabled(!FileManager.default.fileExists(atPath: spec.fileURL.path))
@@ -350,12 +368,46 @@ struct DiffPage: View {
         .padding(.vertical, 7)
     }
 
+    /// Side by side / unified, written to the `diff_layout` setting (so every diff tab follows).
+    private var layoutPicker: some View {
+        let settings = controller.app.settings
+        return Picker("Layout", selection: Binding(get: { settings.settings.diffLayout },
+                                                   set: { settings.update(\.diffLayout, $0) })) {
+            Image(systemName: "rectangle.split.2x1").help("Side by Side").accessibilityLabel("Side by Side")
+                .tag(DiffLayoutMode.sideBySide)
+            Image(systemName: "rectangle.split.1x2").help("Unified").accessibilityLabel("Unified")
+                .tag(DiffLayoutMode.unified)
+        }
+        .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
+        .help("Show the diff side by side or unified")
+    }
+
+    @ViewBuilder
     private func columnHeaders(_ spec: DiffSpec) -> some View {
-        let (l, r): (String, String) = switch spec.mode {
+        if model.layout == .unified {
+            let (l, r) = sideNames(spec)
+            HStack(spacing: 0) {
+                Text("\(l)  →  \(r)").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10)
+            }
+            .font(.ui(10, weight: .semibold))
+            .foregroundStyle(colors.secondary)
+            .frame(height: 20)
+            .background(colors.foreground.opacity(0.03))
+        } else {
+            sideBySideHeaders(spec)
+        }
+    }
+
+    private func sideNames(_ spec: DiffSpec) -> (String, String) {
+        switch spec.mode {
         case .unstaged: ("Staged", "Working Tree")
         case .staged: ("HEAD", "Staged")
         case .commit(_, let short, _, let prev): (prev.map { "\(short)^ · \($0)" } ?? "\(short)^", short)
         }
+    }
+
+    private func sideBySideHeaders(_ spec: DiffSpec) -> some View {
+        let (l, r) = sideNames(spec)
         return HStack(spacing: 0) {
             Text(l).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 10)
             Rectangle().fill(colors.border).frame(width: 1)
@@ -458,6 +510,9 @@ final class DiffTextView: NSView {
     private var cache: [Int: NSAttributedString] = [:]
     private var cachedTextRevision = -1
     private var drawnRevision = -1
+    /// The rows last laid out, to keep the place when the layout switches.
+    private var laidOutRows: [DiffRow] = []
+    private var laidOutLayout: DiffLayoutMode?
     /// Drag selection: the row it started on, the side clicked, and the selection before it.
     private var anchor: (row: Int, side: Side?, base: LineSelection)?
 
@@ -486,7 +541,35 @@ final class DiffTextView: NSView {
         guard let m = model else { return }
         if m.textRevision != cachedTextRevision { cache = [:]; cachedTextRevision = m.textRevision }
         if m.revision != drawnRevision { drawnRevision = m.revision; needsDisplay = true }
+        // Keep the line at the top in view when switching layouts.
+        let anchor: (row: DiffRow, offset: CGFloat)? =
+            laidOutLayout != nil && laidOutLayout != m.layout ? topAnchor(in: laidOutRows) : nil
         fitWidth(enclosingScrollView?.contentSize.width ?? bounds.width)
+        if let anchor { scroll(to: anchor) }
+        else if laidOutLayout == nil, !m.rows.isEmpty, let saved = m.scrollAnchor { scroll(to: saved) }
+        if !m.rows.isEmpty { laidOutLayout = m.layout; laidOutRows = m.rows }
+    }
+
+    /// The row at the top of the visible area, and how far into it the view is scrolled.
+    private func topAnchor(in rows: [DiffRow]) -> (row: DiffRow, offset: CGFloat)? {
+        guard !rows.isEmpty else { return nil }
+        let y = max(0, visibleRect.minY)
+        let i = min(rows.count - 1, Int(y / lineHeight))
+        return (rows[i], y - CGFloat(i) * lineHeight)
+    }
+
+    private func scroll(to anchor: (row: DiffRow, offset: CGFloat)) {
+        guard let m = model, let i = DiffLayout.matchingRow(for: anchor.row, in: m.rows),
+              let clip = enclosingScrollView?.contentView else { return }
+        let maxY = max(0, bounds.height - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: 0, y: min(maxY, CGFloat(i) * lineHeight + min(anchor.offset, lineHeight))))
+        enclosingScrollView?.reflectScrolledClipView(clip)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        // Leaving the screen (tab switched away): remember the place for when the tab comes back.
+        if newWindow == nil, let m = model, let a = topAnchor(in: m.rows) { m.scrollAnchor = a }
+        super.viewWillMove(toWindow: newWindow)
     }
 
     func fitWidth(_ width: CGFloat) {
@@ -547,6 +630,7 @@ final class DiffTextView: NSView {
         let fg = theme.foreground
         let secondary = fg.withAlpha(0.5).nsColor
         let w = bounds.width, mid = self.mid
+        let unified = m.layout == .unified
         for i in first..<last {
             let row = rows[i]
             let y = CGFloat(i) * lineHeight
@@ -571,6 +655,8 @@ final class DiffTextView: NSView {
                 fg.withAlpha(0.03).nsColor.setFill()
                 NSRect(x: 0, y: y, width: w, height: lineHeight).fill()
                 drawText("⋯  \(count) unchanged lines", at: NSPoint(x: 10, y: y), font: NSFont.systemFont(ofSize: 11), color: secondary)
+            case .context where unified, .change where unified:
+                drawUnified(row, y: y, width: w)
             case .context:
                 drawSide(.old, row.old, x: 0, width: mid, y: y, change: false)
                 drawSide(.new, row.new, x: mid + 1, width: w - mid - 1, y: y, change: false)
@@ -579,8 +665,57 @@ final class DiffTextView: NSView {
                 drawSide(.new, row.new, x: mid + 1, width: w - mid - 1, y: y, change: true)
             }
         }
+        guard !unified else { return }
         fg.withAlpha(0.12).nsColor.setFill()
         NSRect(x: mid, y: dirtyRect.minY, width: 1, height: dirtyRect.height).fill()
+    }
+
+    /// Width of one line-number column in the unified layout (old and new each get one).
+    private var unifiedNumberWidth: CGFloat {
+        let m = model
+        let digits = max(3, String(max(m?.oldLines.count ?? 0, m?.newLines.count ?? 0)).count)
+        return CGFloat(digits) * charWidth * 0.85 + 10
+    }
+
+    /// One unified row: old and new line numbers, a −/+ sign, and the line (syntax colored from
+    /// the side it comes from; a context line from the new side).
+    private func drawUnified(_ row: DiffRow, y: CGFloat, width w: CGFloat) {
+        guard let m = model, let theme else { return }
+        let isChange: Bool = if case .change = row.kind { true } else { false }
+        // A unified change row has one side: a removed old line or an added new line.
+        let removed = isChange && row.new == nil
+        let side: Side = removed || row.new == nil ? .old : .new
+        guard let line = side == .old ? row.old : row.new else { return }
+        if isChange {
+            let selected = removed ? m.selection.old.contains(line) : m.selection.new.contains(line)
+            (removed ? theme.gitDeleted : theme.gitAdded).withAlpha(selected ? 0.36 : 0.14).nsColor.setFill()
+            NSRect(x: 0, y: y, width: w, height: lineHeight).fill()
+            if selected {
+                theme.accent.nsColor.setFill()
+                NSRect(x: 0, y: y, width: 3, height: lineHeight).fill()
+            }
+        }
+        let numW = unifiedNumberWidth
+        let numAttrs: [NSAttributedString.Key: Any] = [.font: smallFont, .foregroundColor: theme.gutterForeground.nsColor]
+        let numH = ("0" as NSString).size(withAttributes: numAttrs).height
+        for (n, right) in [(row.old, numW - 4), (row.new, 2 * numW - 4)] {
+            guard let n else { continue }
+            let s = "\(n + 1)" as NSString
+            s.draw(at: NSPoint(x: right - s.size(withAttributes: numAttrs).width, y: y + (lineHeight - numH) / 2), withAttributes: numAttrs)
+        }
+        if isChange {
+            let sign = (removed ? "−" : "+") as NSString
+            sign.draw(at: NSPoint(x: 2 * numW + 2, y: y + (lineHeight - numH) / 2),
+                      withAttributes: [.font: smallFont, .foregroundColor: (removed ? theme.gitDeleted : theme.gitAdded).nsColor])
+        }
+        let textX = 2 * numW + 14
+        guard textX < w else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSRect(x: textX, y: y, width: w - textX - 2, height: lineHeight).clip()
+        attributed(side, line, change: isChange).draw(
+            with: NSRect(x: textX, y: y + (lineHeight - textHeight) / 2, width: 100_000, height: textHeight),
+            options: [.usesLineFragmentOrigin])
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     private func drawText(_ s: String, at p: NSPoint, font f: NSFont, color: NSColor) {
@@ -674,11 +809,7 @@ final class DiffTextView: NSView {
 
     /// The changed lines a row contributes to a selection (one side only when `side` is given).
     private func lines(of row: DiffRow, side: Side?) -> LineSelection {
-        guard case .change = row.kind else { return LineSelection() }
-        var s = LineSelection()
-        if side != .new, let o = row.old { s.old.insert(o) }
-        if side != .old, let n = row.new { s.new.insert(n) }
-        return s
+        DiffLayout.selection(of: row, old: side != .new, new: side != .old)
     }
 
     private func union(_ a: LineSelection, _ b: LineSelection) -> LineSelection {
@@ -687,9 +818,7 @@ final class DiffTextView: NSView {
 
     private func rangeSelection(from a: Int, to b: Int, side: Side?) -> LineSelection {
         guard let m = model else { return LineSelection() }
-        var s = LineSelection()
-        for i in min(a, b)...max(a, b) where i < m.rows.count { s = union(s, lines(of: m.rows[i], side: side)) }
-        return s
+        return DiffLayout.selection(in: m.rows, from: a, to: b, old: side != .new, new: side != .old)
     }
 
     override func mouseDown(with e: NSEvent) {
@@ -708,8 +837,9 @@ final class DiffTextView: NSView {
             if e.clickCount >= 2 { openFile(at: row) } else { m.selection = LineSelection() }
         case .change:
             if e.clickCount >= 2 { openFile(at: row); return }
-            // ⌥ picks one side of the row only (just the deletion, or just the addition).
-            let side: Side? = e.modifierFlags.contains(.option) ? (p.x < mid ? .old : .new) : nil
+            // ⌥ picks one side of the row only (just the deletion, or just the addition). Unified
+            // rows already have one side each.
+            let side: Side? = e.modifierFlags.contains(.option) && m.layout == .sideBySide ? (p.x < mid ? .old : .new) : nil
             let mine = lines(of: row, side: side)
             if e.modifierFlags.contains(.shift), let a = anchor {
                 m.selection = union(a.base, rangeSelection(from: a.row, to: i, side: a.side))

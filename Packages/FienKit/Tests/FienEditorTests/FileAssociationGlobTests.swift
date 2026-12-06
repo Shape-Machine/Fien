@@ -50,3 +50,11 @@ struct FileAssociationGlobTests {
         #expect(detect("/p/a.txt", ["*.txt": "markdown", "?.txt": "jinja", "a*.txt": "jinja"]) == "jinja")
     }
 }
+
+struct WellKnownFileNameTests {
+    @Test(arguments: [(".kateproject", "json"), ("composer.lock", "json"), ("flake.lock", "json"),
+                      ("Pipfile.lock", "json"), ("uv.lock", "toml"), ("poetry.lock", "toml"), ("pdm.lock", "toml")])
+    func lockAndProjectFilesGetTheirLanguage(name: String, id: String) {
+        #expect(LanguageRegistry.detect(fileName: name).id == id)
+    }
+}

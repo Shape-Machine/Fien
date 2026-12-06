@@ -101,9 +101,22 @@ struct RootView: View {
     }
 
     private func sidebar(_ colors: ThemeColors) -> some View {
-        VStack(spacing: 0) {
-            // Title bar strip above the sidebar: holds the traffic lights when on the left, drags the window.
+        let ws = controller.workspace
+        let sidebarOnRight = ws.settings.sidebarPosition == .right
+        return VStack(spacing: 0) {
+            // Title bar strip above the sidebar: holds the traffic lights when on the left, drags the
+            // window, and carries the Files / Changes switch so no row is spent on it.
             Color.clear.frame(height: TabBar.height).contentShape(Rectangle()).windowDraggable()
+                .overlay(alignment: .leading) {
+                    if !ws.folders.isEmpty {
+                        HStack(spacing: 0) {
+                            SidebarView.modePicker(controller)
+                        }
+                        // Clear the traffic lights when the sidebar is on the left.
+                        .padding(.leading, sidebarOnRight ? 10 : 76)
+                        .padding(.trailing, 10)
+                    }
+                }
             SidebarView(controller: controller)
                 .foregroundStyle(colors.sidebarForeground)
         }
@@ -217,7 +230,6 @@ struct GroupView: View {
         // This group owns the window's top-left corner (where the traffic lights are).
         let ownsCorner = isTitleRow && isLeading && !leftChrome
         let showToggle = isTitleRow && isLeading
-        let showPreview = isActive && ws.activeDocument?.language.id == "markdown"
         // Tabs at the bottom or right leave nothing at the top-left: add a slim strip for the traffic lights.
         let titleStrip = ownsCorner && (placement == .bottom || placement == .right)
         // Only vertical tab strips need the (text-measured) column width.
@@ -232,7 +244,7 @@ struct GroupView: View {
             case .top:
                 VStack(spacing: 0) {
                     TabBar(controller: controller, group: group, colors: colors, isActiveGroup: isActive, edge: .top,
-                           reserveTrafficLights: ownsCorner, showSidebarToggle: showToggle, showPreviewToggle: showPreview)
+                           reserveTrafficLights: ownsCorner, showSidebarToggle: showToggle)
                     editor(isActive: isActive)
                 }
             case .bottom:
@@ -240,12 +252,12 @@ struct GroupView: View {
                     if titleStrip { strip(showToggle: showToggle) }
                     editor(isActive: isActive)
                     TabBar(controller: controller, group: group, colors: colors, isActiveGroup: isActive, edge: .bottom,
-                           showSidebarToggle: showToggle && !titleStrip, showPreviewToggle: showPreview)
+                           showSidebarToggle: showToggle && !titleStrip)
                 }
             case .left:
                 HStack(spacing: 0) {
                     VerticalTabBar(controller: controller, group: group, colors: colors, isActiveGroup: isActive, side: .leading,
-                                   reserveTrafficLights: ownsCorner, showSidebarToggle: showToggle, showPreviewToggle: showPreview)
+                                   reserveTrafficLights: ownsCorner, showSidebarToggle: showToggle)
                         .frame(width: columnWidth)
                     SidebarDivider(width: columnBinding, colors: colors, range: TabColumn.manualRange,
                                    onReset: { manualTabColumnWidth = 0 })
@@ -260,7 +272,7 @@ struct GroupView: View {
                     SidebarDivider(width: columnBinding, colors: colors, sign: -1, range: TabColumn.manualRange,
                                    onReset: { manualTabColumnWidth = 0 })
                     VerticalTabBar(controller: controller, group: group, colors: colors, isActiveGroup: isActive, side: .trailing,
-                                   showSidebarToggle: showToggle && !titleStrip, showPreviewToggle: showPreview)
+                                   showSidebarToggle: showToggle && !titleStrip)
                         .frame(width: columnWidth)
                 }
             }
@@ -343,7 +355,7 @@ struct GroupView: View {
     }
 }
 
-/// The text editor (and optional Markdown preview) for one document. Kept as its own view so that the
+/// The text editor for one document. Kept as its own view so that the
 /// per-keystroke `doc.revision` / diagnostics dependencies invalidate only this view, not GroupView (tab
 /// strips, column width) or the root.
 struct DocumentEditor: View {
@@ -359,17 +371,6 @@ struct DocumentEditor: View {
                        decorationRevision: controller.ui.decorationRevision,
                        theme: controller.app.theme, style: controller.style(for: doc))
                 .id(EditorHost.identity(group, doc))
-            if controller.ui.markdownPreview.contains(doc.id) {
-                Divider()
-                MarkdownPreview(doc: doc, revision: doc.revision, isDark: colors.isDark,
-                                fontSize: controller.workspace.settings.markdownPreviewFontSize,
-                                topLine: doc.topLine,
-                                allowRemoteImages: controller.workspace.settings.markdownPreviewRemoteImages)
-                    // One web view per document (and per base folder / image policy): reusing it
-                    // across tabs would keep showing the previous document with the wrong baseURL.
-                    .id("\(doc.id.uuidString)|\(doc.url?.path ?? "")|\(controller.workspace.settings.markdownPreviewRemoteImages)")
-                    .frame(minWidth: 240)
-            }
         }
     }
 }

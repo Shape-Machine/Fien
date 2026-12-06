@@ -109,10 +109,10 @@ extension Settings {
       // ── Prose ────────────────────────────────────────────────────────────
       // Check spelling in prose files, comments and strings.
       "spell_check": true,
-      // Base font size of the Markdown preview, in points.
-      "markdown_preview_font_size": 15,
-      // Load http(s) images in the Markdown preview. Off by default so untrusted READMEs can't track you.
-      "markdown_preview_remote_images": false,
+      // Render Markdown inline while editing: headings, emphasis, links, images, task lists,
+      // tables and code blocks. Markup shows on the lines with a caret or selection. Images load
+      // from local files only.
+      "markdown_live_preview": true,
 
       // ── Terminal ─────────────────────────────────────────────────────────
       // Shell executable for the terminal panel. "" uses $SHELL.
@@ -138,6 +138,9 @@ extension Settings {
       // ── Misc ─────────────────────────────────────────────────────────────
       // Show git added / modified / deleted marks in the gutter.
       "git_gutter": true,
+      // How diff tabs show changes: "side_by_side" (old and new in two columns) or "unified"
+      // (one column, removed lines above added ones).
+      "diff_layout": "side_by_side",
       // Show completions automatically while typing.
       "completion_auto_trigger": true,
       // Offer words from open documents as completions.

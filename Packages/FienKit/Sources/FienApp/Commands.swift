@@ -276,6 +276,9 @@ enum Commands {
               enabled: { $0.window?.workspace.activeDocument?.url != nil || $0.window?.workspace.activeDocument?.diff != nil }) { ctx in
             ctx.window?.showFileHistory()
         }
+        r.add("diff_toggle_layout", "Diff: Toggle Unified/Side by Side", "Source Control") { _ in
+            app.settings.update(\.diffLayout, app.settings.settings.diffLayout == .unified ? .sideBySide : .unified)
+        }
         r.add("git_stage_file", "Stage File", "Source Control", enabled: { $0.document?.url != nil }) { ctx in
             guard let w = ctx.window, let u = ctx.document?.url, let f = w.workspace.folder(containing: u),
                   let rel = f.git.repository?.relativePath(for: u) else { return }
@@ -295,7 +298,6 @@ enum Commands {
         r.add("toggle_problems", "Toggle Problems", "View") { ctx in ctx.window?.togglePanel(.problems) }
         r.add("toggle_search_panel", "Toggle Find in Files Panel", "View") { ctx in ctx.window?.togglePanel(.search) }
         r.add("hide_panel", "Hide Panel", "View") { ctx in ctx.window?.ui.panel = nil; ctx.window?.focusEditor() }
-        r.add("toggle_markdown_preview", "Markdown: Toggle Preview", "View", enabled: { $0.document != nil }) { ctx in ctx.window?.toggleMarkdownPreview() }
         r.add("set_layout", "Layout", "View", hidden: true) { ctx in ctx.window?.workspace.setLayout(columns: Int(ctx.args["columns"] ?? "1") ?? 1) }
         r.add("layout_single", "Layout: Single", "View") { ctx in ctx.window?.workspace.setLayout(columns: 1) }
         r.add("layout_two_columns", "Layout: Two Columns", "View") { ctx in ctx.window?.workspace.setLayout(columns: 2, axis: .horizontal) }

@@ -32,7 +32,7 @@ let package = Package(
     products: [
         .library(name: "FienKit", targets: [
             "FienBuffer", "FienEditor", "FienEditorView", "FienSyntax", "FienLSP", "FienSearch",
-            "FienGit", "FienTheme", "FienMarkdown", "FienSettings", "FienWorkspace", "FienTerminal",
+            "FienGit", "FienTheme", "FienSettings", "FienWorkspace", "FienTerminal",
             "FienApp", "FienIPC",
         ]),
         .library(name: "FienIPC", targets: ["FienIPC"]),
@@ -41,7 +41,6 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/ChimeHQ/SwiftTreeSitter", from: "0.25.0"),
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", from: "1.2.0"),
-        .package(url: "https://github.com/swiftlang/swift-markdown", from: "0.7.0"),
         .package(url: "https://github.com/apple/swift-collections", from: "1.1.0"),
     ],
     targets: grammarTargets + [
@@ -64,11 +63,6 @@ let package = Package(
         .target(name: "FienSearch", swiftSettings: strict),
         .target(name: "FienGit", swiftSettings: strict),
         .target(name: "FienLSP", swiftSettings: strict),
-        .target(
-            name: "FienMarkdown",
-            dependencies: [.product(name: "Markdown", package: "swift-markdown")],
-            swiftSettings: strict
-        ),
         .target(
             name: "FienTerminal",
             dependencies: [.product(name: "SwiftTerm", package: "SwiftTerm")],
@@ -114,7 +108,7 @@ let package = Package(
             name: "FienApp",
             dependencies: [
                 "FienBuffer", "FienEditor", "FienEditorView", "FienSyntax", "FienLSP", "FienSearch", "FienGit",
-                "FienSettings", "FienTheme", "FienMarkdown", "FienTerminal", "FienWorkspace", "FienIPC",
+                "FienSettings", "FienTheme", "FienTerminal", "FienWorkspace", "FienIPC",
                 "FienPrefsUI", "FienIntelUI", "FienSearchUI", "FienThemeStore",
             ],
             swiftSettings: strict
@@ -130,7 +124,6 @@ let package = Package(
         .testTarget(name: "FienThemeTests", dependencies: ["FienTheme"]),
         .testTarget(name: "FienThemeStoreTests", dependencies: ["FienThemeStore", "FienTheme"]),
         .testTarget(name: "FienSettingsTests", dependencies: ["FienSettings"]),
-        .testTarget(name: "FienMarkdownTests", dependencies: ["FienMarkdown"]),
         .testTarget(name: "FienWorkspaceTests", dependencies: ["FienWorkspace"]),
         .testTarget(name: "FienIPCTests", dependencies: ["FienIPC"]),
         .testTarget(name: "FienPrefsUITests", dependencies: ["FienPrefsUI"]),

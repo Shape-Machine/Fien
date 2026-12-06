@@ -93,6 +93,8 @@ public final class EditorView: NSView {
     var gutterHover = false
     var isFirstResponderCached = false
     public internal(set) var isCommandHeld = false
+    /// Markdown live preview state (created on first use; see EditorView+Markdown.swift).
+    var markdownStorage: MarkdownLiveState?
 
     struct DragState {
         enum Mode { case caret, word, line, column }
@@ -198,6 +200,12 @@ public final class EditorView: NSView {
             updateWrapWidth(force: true)
         }
         if style.cursorBlink != old.cursorBlink { restartBlink() }
+        if style.markdownLivePreview != old.markdownLivePreview || style.documentDirectory != old.documentDirectory {
+            if style.documentDirectory != old.documentDirectory { markdownStorage?.images.invalidateAll() }
+            layoutCache.invalidateAll()
+            markdownStorage?.heights = nil
+            clampScroll()
+        }
         updateScrollers()
         needsDisplay = true
     }
@@ -208,7 +216,9 @@ public final class EditorView: NSView {
 
     var gutterWidth: CGFloat {
         guard style.showLineNumbers else { return 18 }
-        let digits = max(3, String(editor.buffer.lineCount).count)
+        var digits = 1, n = editor.buffer.lineCount
+        while n >= 10 { n /= 10; digits += 1 }
+        digits = max(3, digits)
         return ceil(CGFloat(digits) * metrics.charWidth + 34)
     }
 
@@ -219,18 +229,72 @@ public final class EditorView: NSView {
     var scrollerThickness: CGFloat { NSScroller.scrollerWidth(for: .regular, scrollerStyle: NSScroller.preferredScrollerStyle) * (NSScroller.preferredScrollerStyle == .overlay ? 0 : 1) }
 
     var contentHeight: CGFloat {
-        let rows = CGFloat(display.rowCount)
         let extra = style.scrollPastEnd ? max(0, bounds.height - lineHeight * 3) : EditorView.textInsetTop
-        return rows * lineHeight + EditorView.textInsetTop + extra
+        return rowsHeight + EditorView.textInsetTop + extra
+    }
+
+    // Row geometry. Every row is `lineHeight` tall, except in the Markdown live preview where
+    // headings, images and compact fence lines vary (see `MDHeights`).
+
+    /// Total height of all rows.
+    var rowsHeight: CGFloat {
+        let rows = CGFloat(display.rowCount)
+        guard let h = markdownHeights() else { return rows * lineHeight }
+        return rows * lineHeight + h.totalExtra
+    }
+
+    /// Geometry of a row in content coordinates (excluding the top inset): top, full height and
+    /// the height of its text part (images below the text are not part of it).
+    func rowGeometry(_ row: Int) -> (y: CGFloat, height: CGFloat, textHeight: CGFloat) {
+        guard let h = markdownHeights() else { return (CGFloat(row) * lineHeight, lineHeight, lineHeight) }
+        return rowGeometry(row, h)
+    }
+
+    func rowGeometry(_ row: Int, _ h: MDHeights) -> (y: CGFloat, height: CGFloat, textHeight: CGFloat) {
+        let d = display
+        let (line, sub) = d.location(ofRow: row)
+        guard line < h.rowH.count else { return (CGFloat(row) * lineHeight, lineHeight, lineHeight) }
+        let rh = h.rowH[line]
+        let y = CGFloat(d.row(forLine: line)) * lineHeight + h.prefix(line) + CGFloat(sub) * rh
+        let last = sub >= d.rows(inLine: line) - 1
+        return (y, rh + (last ? h.tail[line] : 0), rh)
+    }
+
+    /// Content y of a row's top (excluding the top inset).
+    func rowY(_ row: Int) -> CGFloat { rowGeometry(row).y }
+
+    /// Height of the caret / text part of a row.
+    func rowTextHeight(_ row: Int) -> CGFloat { rowGeometry(row).textHeight }
+
+    /// The row at content y (excluding the top inset). Below 0 → negative, past the end →
+    /// `rowCount` or more (callers clamp, as with plain `y / lineHeight`).
+    func row(atContentY y: CGFloat) -> Int {
+        guard let h = markdownHeights() else { return Int(floor(y / lineHeight)) }
+        if y < 0 { return -1 }
+        let count = display.rowCount
+        guard count > 0 else { return 0 }
+        if y >= CGFloat(count) * lineHeight + h.totalExtra { return count }
+        // Last row whose top is <= y.
+        var a = 0, b = count - 1
+        while a < b {
+            let m = (a + b + 1) / 2
+            if rowGeometry(m, h).y <= y { a = m } else { b = m - 1 }
+        }
+        return a
     }
 
     var maxScrollY: CGFloat { max(0, contentHeight - bounds.height) }
     var maxScrollX: CGFloat { style.wordWrap ? 0 : max(0, maxLineWidthSeen + 80 - textAreaWidth) }
 
-    func rowTop(_ row: Int) -> CGFloat { CGFloat(row) * lineHeight + EditorView.textInsetTop - scrollY }
+    func rowTop(_ row: Int) -> CGFloat { rowY(row) + EditorView.textInsetTop - scrollY }
 
     public var visibleRowRange: Range<Int> {
-        let first = max(0, Int(floor((scrollY - EditorView.textInsetTop) / lineHeight)))
+        let top = scrollY - EditorView.textInsetTop
+        let first = max(0, row(atContentY: top))
+        if markdownHeights() != nil {
+            let last = row(atContentY: top + bounds.height) + 2
+            return min(first, display.rowCount)..<min(display.rowCount, max(first, last))
+        }
         let count = Int(ceil(bounds.height / lineHeight)) + 2
         return first..<min(display.rowCount, first + count)
     }
@@ -320,11 +384,10 @@ public final class EditorView: NSView {
     func scrollAnchor() -> ScrollAnchor {
         let rows = display.rowCount
         guard rows > 0 else { return ScrollAnchor(line: 0, subrow: 0, offset: 0) }
-        // Row tops sit at row * lineHeight + textInsetTop in content coordinates.
-        let rowF = (scrollY - EditorView.textInsetTop) / lineHeight
-        let row = max(0, min(rows - 1, Int(floor(rowF))))
+        // Row tops sit at rowY(row) + textInsetTop in content coordinates.
+        let row = max(0, min(rows - 1, self.row(atContentY: scrollY - EditorView.textInsetTop)))
         let (line, sub) = display.location(ofRow: row)
-        let offset = scrollY - (CGFloat(row) * lineHeight + EditorView.textInsetTop)
+        let offset = scrollY - (rowY(row) + EditorView.textInsetTop)
         return ScrollAnchor(line: line, subrow: sub, offset: offset)
     }
 
@@ -332,7 +395,7 @@ public final class EditorView: NSView {
         let line = min(a.line, max(0, editor.buffer.lineCount - 1))
         let sub = min(a.subrow, max(0, display.rows(inLine: line) - 1))
         let row = display.row(forLine: line) + (display.isHidden(line) ? 0 : sub)
-        scrollY = CGFloat(row) * lineHeight + EditorView.textInsetTop + a.offset
+        scrollY = rowY(row) + EditorView.textInsetTop + a.offset
         clampScroll()
     }
 
@@ -420,7 +483,7 @@ public final class EditorView: NSView {
 
     public func scroll(toLine line: Int, center: Bool = true) {
         let row = display.row(forLine: line)
-        let y = CGFloat(row) * lineHeight + EditorView.textInsetTop
+        let y = rowY(row) + EditorView.textInsetTop
         scrollY = center ? y - bounds.height / 3 : y
         clampScroll()
         updateScrollers()
@@ -432,7 +495,7 @@ public final class EditorView: NSView {
 
     public func setScrollPosition(topLine: Int) {
         // Include the top inset so `firstVisibleLine` reads back the same line (no creep).
-        scrollY = CGFloat(display.row(forLine: topLine)) * lineHeight + EditorView.textInsetTop
+        scrollY = rowY(display.row(forLine: topLine)) + EditorView.textInsetTop
         clampScroll()
         updateScrollers()
         needsDisplay = true
@@ -443,14 +506,16 @@ public final class EditorView: NSView {
         let oldScroll = (scrollY, scrollX)
         let head = editor.selections.primary.head
         let (row, x) = rowAndX(forOffset: head)
-        let top = CGFloat(row) * lineHeight + EditorView.textInsetTop
+        let g = rowGeometry(row)
+        let top = g.y + EditorView.textInsetTop
+        let caretH = g.textHeight
         let margin = lineHeight * 2
         if center {
             scrollY = top - bounds.height / 2
         } else if top - margin < scrollY {
             scrollY = (scrollY - top > bounds.height) ? top - bounds.height / 2 : top - margin
-        } else if top + lineHeight + margin > scrollY + bounds.height {
-            scrollY = (top - (scrollY + bounds.height) > bounds.height) ? top - bounds.height / 2 : top + lineHeight + margin - bounds.height
+        } else if top + caretH + margin > scrollY + bounds.height {
+            scrollY = (top - (scrollY + bounds.height) > bounds.height) ? top - bounds.height / 2 : top + caretH + margin - bounds.height
         }
         if !style.wordWrap {
             let hm = metrics.charWidth * 4
@@ -476,6 +541,7 @@ public final class EditorView: NSView {
 
     func editorDidChange(_ change: EditorChange) {
         applyChangeToDisplay(change)
+        markdownEditorDidChange(change)
         highlightCacheKey = nil
         if markedBytes != nil && !applyingMarked {
             // Any other change (undo, an LSP edit, a reload, the other split pane) moves or removes
@@ -494,6 +560,15 @@ public final class EditorView: NSView {
 
     func selectionDidChange() {
         restartBlink()
+        if isMarkdownLive {
+            // Lines with a caret show raw Markdown (different heights): keep the top row still
+            // when that changes above it.
+            let anchor = scrollAnchor()
+            if markdownRefreshRaw() {
+                restoreScrollAnchor(anchor)
+                updateScrollers()
+            }
+        }
         // Only the pane the user is working in follows the caret; another split pane on the
         // same document keeps its own scroll position.
         if !suppressAutoScroll && ActivePane.isActive(self, editor: editor) { scrollToCaret() }
@@ -533,7 +608,7 @@ public final class EditorView: NSView {
         let lines = visibleLineRange
         for s in editor.selections.all where lines.contains(editor.buffer.line(at: s.head)) {
             let (row, x) = rowAndX(forOffset: s.head)
-            let r = NSRect(x: textOriginX + x - scrollX - 2, y: rowTop(row) - 1, width: 6, height: lineHeight + 2)
+            let r = NSRect(x: textOriginX + x - scrollX - 2, y: rowTop(row) - 1, width: 6, height: rowTextHeight(row) + 2)
             setNeedsDisplay(r)
         }
     }
@@ -569,19 +644,24 @@ public final class EditorView: NSView {
     }
 
     /// Layout for drawing a row with syntax highlighting.
-    func rowLayout(subrow: Int, bytes: [UInt8], breaks: DisplayMap.WrapBreaks, lineStart: Int, spans: [HighlightSpan], bytesHash: Int? = nil) -> RowLayout {
+    func rowLayout(subrow: Int, bytes: [UInt8], breaks: DisplayMap.WrapBreaks, lineStart: Int, spans: [HighlightSpan], bytesHash: Int? = nil,
+                   deco: MDLineDeco? = nil) -> RowLayout {
         let b = rowBounds(subrow: subrow, bytes: bytes, breaks: breaks)
         return layoutCache.layout(bytes: bytes, bytesHash: bytesHash ?? EditorView.hashBytes(bytes), start: b.start, end: b.end, xOffset: b.xOffset,
                                   spans: spans, lineStartOffset: lineStart, metrics: metrics, theme: theme, tabSize: editor.config.tabSize,
-                                  languageID: editor.language.id)
+                                  languageID: editor.language.id, deco: deco, decoHash: deco?.layoutKey ?? 0)
     }
 
     /// Layout for geometry (caret placement, hit testing): reuses the drawn layout when cached.
     func geometryLayout(subrow: Int, bytes: [UInt8], breaks: DisplayMap.WrapBreaks, lineStart: Int, bytesHash: Int? = nil) -> RowLayout {
         let b = rowBounds(subrow: subrow, bytes: bytes, breaks: breaks)
-        return layoutCache.geometryLayout(bytes: bytes, bytesHash: bytesHash ?? EditorView.hashBytes(bytes), start: b.start, end: b.end, xOffset: b.xOffset,
+        let hash = bytesHash ?? EditorView.hashBytes(bytes)
+        // Live preview: hidden markers change geometry, so use the same decoration as drawing.
+        let deco = isMarkdownLive ? markdownDeco(line: editor.buffer.line(at: lineStart), bytes: bytes, bytesHash: hash) : nil
+        return layoutCache.geometryLayout(bytes: bytes, bytesHash: hash, start: b.start, end: b.end, xOffset: b.xOffset,
                                           lineStartOffset: lineStart, spans: { [self] in lineSpansForGeometry(lineStart: lineStart, length: bytes.count) },
-                                          metrics: metrics, theme: theme, tabSize: editor.config.tabSize, languageID: editor.language.id)
+                                          metrics: metrics, theme: theme, tabSize: editor.config.tabSize, languageID: editor.language.id,
+                                          deco: deco, decoHash: deco?.layoutKey ?? 0)
     }
 
     /// Highlights for one line, filtered the same way `collectVisibleRows` does (used on geometry misses).
@@ -601,14 +681,14 @@ public final class EditorView: NSView {
     /// Caret rectangle for an offset in view coordinates.
     public func caretRect(for offset: Int) -> NSRect {
         let (row, x) = rowAndX(forOffset: offset)
-        return NSRect(x: textOriginX + x - scrollX, y: rowTop(row), width: 2, height: lineHeight)
+        return NSRect(x: textOriginX + x - scrollX, y: rowTop(row), width: 2, height: rowTextHeight(row))
     }
 
     /// Buffer offset for a point in view coordinates.
     public func offset(at point: NSPoint) -> Int {
-        let rowF = (point.y + scrollY - EditorView.textInsetTop) / lineHeight
-        if rowF < 0 { return 0 }
-        let row = Int(rowF)
+        let y = point.y + scrollY - EditorView.textInsetTop
+        if y < 0 { return 0 }
+        let row = row(atContentY: y)
         if row >= display.rowCount { return editor.buffer.length }
         let (line, sub) = display.location(ofRow: row)
         let buf = editor.buffer
@@ -627,8 +707,7 @@ public final class EditorView: NSView {
 
     /// (line, display column) for a point (for column selection).
     func lineAndColumn(at point: NSPoint) -> (line: Int, column: Int) {
-        let rowF = (point.y + scrollY - EditorView.textInsetTop) / lineHeight
-        let row = max(0, min(display.rowCount - 1, Int(rowF)))
+        let row = max(0, min(display.rowCount - 1, row(atContentY: point.y + scrollY - EditorView.textInsetTop)))
         let (line, _) = display.location(ofRow: row)
         let x = point.x - textOriginX + scrollX
         let column = max(0, Int((x / metrics.charWidth).rounded()))

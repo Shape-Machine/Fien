@@ -134,7 +134,6 @@ struct TabBar: View {
     /// Leave room for the traffic lights (this strip is the window's top-left corner).
     var reserveTrafficLights = false
     var showSidebarToggle = false
-    var showPreviewToggle = false
 
     /// Height of a horizontal tab row (and of the title bar strip).
     static let height: CGFloat = 34
@@ -160,12 +159,6 @@ struct TabBar: View {
             Color.clear.frame(minWidth: 24, maxWidth: .infinity).contentShape(Rectangle())
                 .windowDraggable()
                 .dropDestination(for: String.self) { items, _ in actions.drop(items, before: nil) }
-            if showPreviewToggle {
-                TabStripButton(systemImage: "doc.richtext", help: "Toggle Markdown Preview (⌘K V)", colors: colors) {
-                    controller.toggleMarkdownPreview()
-                }
-                .padding(.trailing, 4)
-            }
         }
         .frame(height: TabBar.height)
         .background(colors.tabBar)
@@ -282,7 +275,6 @@ struct VerticalTabBar: View {
     let side: HorizontalEdge
     var reserveTrafficLights = false
     var showSidebarToggle = false
-    var showPreviewToggle = false
 
     var body: some View {
         let actions = TabActions(controller: controller, group: group)
@@ -297,11 +289,6 @@ struct VerticalTabBar: View {
                     }
                 }
                 Color.clear.frame(maxWidth: .infinity).contentShape(Rectangle()).windowDraggable()
-                if showPreviewToggle {
-                    TabStripButton(systemImage: "doc.richtext", help: "Toggle Markdown Preview (⌘K V)", colors: colors) {
-                        controller.toggleMarkdownPreview()
-                    }
-                }
             }
             .padding(.horizontal, 4)
             .frame(height: TabBar.height)

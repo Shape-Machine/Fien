@@ -359,13 +359,6 @@ extension WorkspaceWindowController {
         t.applyColors(foreground: c(th.foreground), background: c(th.background), caret: c(th.caret), selection: c(th.selection))
     }
 
-    // MARK: Markdown preview
-
-    func toggleMarkdownPreview() {
-        guard let d = workspace.activeDocument else { return }
-        if ui.markdownPreview.contains(d.id) { ui.markdownPreview.remove(d.id) } else { ui.markdownPreview.insert(d.id) }
-    }
-
     // MARK: Sidebar
 
     func revealActiveInSidebar() {
