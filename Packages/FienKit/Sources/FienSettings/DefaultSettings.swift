@@ -66,6 +66,14 @@ extension Settings {
       // Make sure files end with a newline when saving.
       "ensure_newline_at_eof": true,
 
+      // ── Folding ──────────────────────────────────────────────────────────
+      // What to fold when a file opens: "none", "imports" (the import block), "comments"
+      // (the header comment and comments of 4+ lines), "level_1" / "level_2" / "level_3"
+      // (regions at that depth), "all", or a list such as ["imports", "comments"].
+      // Folds you make are remembered per file and win over this setting.
+      // Per language: "[swift]": { "fold_on_open": "level_2" }.
+      "fold_on_open": "none",
+
       // ── Layout ───────────────────────────────────────────────────────────
       // Where editor tabs go: "left" or "right" (a vertical list), "top" or "bottom".
       "tab_placement": "top",

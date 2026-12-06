@@ -95,6 +95,9 @@ public final class Workspace: Identifiable {
     public var revealRequest: RevealRequest?
     public var statusMessage: String?
     @ObservationIgnored private var untitledCounter = 0
+    /// Folds of closed files, by standardized path (see `FoldMemory.swift`). Saved with the session.
+    @ObservationIgnored public var foldMemory: [String: RememberedFolds] = [:]
+    @ObservationIgnored var foldMemoryOrder: [String] = []
     @ObservationIgnored private var revealSerial = 0
     @ObservationIgnored private var indexTask: Task<Void, Never>?
     @ObservationIgnored private var externalCheckPending = false
@@ -347,6 +350,7 @@ public final class Workspace: Identifiable {
         } else {
             doc = try Document.open(url: url, settings: settings)
             attach(doc)
+            applyInitialFolds(doc)
             // Replace a pristine untitled tab, like most editors.
             if group.tabs.count == 1, let only = group.tabs.first, only.url == nil, !only.isDirty, only.editor.buffer.length == 0 {
                 close(only, in: group, force: true)
@@ -362,6 +366,7 @@ public final class Workspace: Identifiable {
             let col = column.map { TextUnicode.byteOffset(ofUTF16: max(0, $0 - 1), in: lineBytes) } ?? 0
             let off = doc.editor.buffer.lineStart(l) + min(col, lineBytes.count)
             doc.editor.setSelection(Selection(caret: off))
+            doc.editor.revealCarets()   // never leave the target line inside a fold
             reveal(doc, range: off..<off)
         }
         return doc
@@ -440,6 +445,7 @@ public final class Workspace: Identifiable {
         if !force && doc.isDirty && !openElsewhere { return false }
         g.remove(doc)
         if !openElsewhere {
+            rememberFolds(of: doc)
             lsp.documentClosed(doc)
             git.documentClosed(doc)
             if let o = doc.observer { doc.editor.removeObserver(o) }

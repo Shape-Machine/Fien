@@ -7,6 +7,28 @@ public enum TabPlacement: String, Codable, Sendable, CaseIterable {
     case left, right, top, bottom
     public var isVertical: Bool { self == .left || self == .right }
 }
+/// What to fold when a file opens. JSON: `"none"`, one of `"imports"`, `"comments"`, `"level_1"`,
+/// `"level_2"`, `"level_3"`, `"all"`, or a list of them (`["imports", "comments"]`).
+public struct FoldOnOpen: Sendable, Hashable {
+    public static let knownModes = ["imports", "comments", "level_1", "level_2", "level_3", "all"]
+    /// The modes, in the order given; unknown names are dropped.
+    public var modes: [String]
+
+    public init(_ modes: [String] = []) {
+        self.modes = modes.filter { Self.knownModes.contains($0) }
+    }
+
+    public static let none = FoldOnOpen()
+    public var isNone: Bool { modes.isEmpty }
+    public var imports: Bool { modes.contains("imports") }
+    public var comments: Bool { modes.contains("comments") }
+    /// Indentation depth to fold: 1–3, 0 for everything, nil for none (the deepest wins over `all`).
+    public var level: Int? {
+        let levels = modes.compactMap { m -> Int? in m == "all" ? 0 : (m.hasPrefix("level_") ? Int(m.dropFirst(6)) : nil) }
+        return levels.filter { $0 > 0 }.max() ?? levels.first
+    }
+}
+
 /// Which side of the window the file sidebar sits on.
 public enum SidebarPosition: String, Codable, Sendable, CaseIterable { case left, right }
 
@@ -54,6 +76,8 @@ public struct Settings: Sendable, Hashable {
     public var autoIndent: Bool = true
     public var trimTrailingWhitespaceOnSave: Bool = false
     public var ensureNewlineAtEOF: Bool = true
+    // Folding
+    public var foldOnOpen: FoldOnOpen = .none
     // Layout
     public var tabPlacement: TabPlacement = .top
     public var sidebarPosition: SidebarPosition = .left
@@ -203,6 +227,7 @@ public struct Settings: Sendable, Hashable {
         field("auto_indent", \.autoIndent),
         field("trim_trailing_whitespace_on_save", \.trimTrailingWhitespaceOnSave),
         field("ensure_newline_at_eof", \.ensureNewlineAtEOF),
+        field("fold_on_open", \.foldOnOpen),
         field("tab_placement", \.tabPlacement),
         field("sidebar_position", \.sidebarPosition),
         field("sidebar_row_height", \.sidebarRowHeight),
@@ -349,6 +374,38 @@ extension TabPlacement: SettingValue {
         self = p
     }
     var jsonValue: JSONValue { .string(rawValue) }
+}
+
+extension FoldOnOpen: SettingValue {
+    init?(jsonValue v: JSONValue) {
+        switch v {
+        case .string(let s):
+            let m = s.trimmingCharacters(in: .whitespaces).lowercased()
+            if m == "none" || m.isEmpty { self = .none; return }
+            guard Self.knownModes.contains(m) else { return nil }
+            self.init([m])
+        case .array(let items):
+            var modes: [String] = []
+            for item in items {
+                guard case .string(let s) = item else { return nil }
+                let m = s.trimmingCharacters(in: .whitespaces).lowercased()
+                if m == "none" { continue }
+                guard Self.knownModes.contains(m) else { return nil }
+                if !modes.contains(m) { modes.append(m) }
+            }
+            self.init(modes)
+        default:
+            return nil
+        }
+    }
+
+    var jsonValue: JSONValue {
+        switch modes.count {
+        case 0: .string("none")
+        case 1: .string(modes[0])
+        default: .array(modes.map { .string($0) })
+        }
+    }
 }
 
 extension SidebarPosition: SettingValue {

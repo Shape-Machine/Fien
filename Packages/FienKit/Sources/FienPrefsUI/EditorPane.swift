@@ -56,6 +56,22 @@ struct EditorPane: View {
                     Toggle("Blinking cursor", isOn: store.binding(\.cursorBlink))
                     Toggle("Scroll past end of file", isOn: store.binding(\.scrollPastEnd))
                 }
+                Section {
+                    Toggle("Fold imports", isOn: foldMode("imports"))
+                    Toggle("Fold header and long comments", isOn: foldMode("comments"))
+                    Picker("Fold to depth", selection: foldLevel) {
+                        Text("Off").tag("")
+                        Text("Level 1").tag("level_1")
+                        Text("Level 2").tag("level_2")
+                        Text("Level 3").tag("level_3")
+                        Text("Everything").tag("all")
+                    }
+                } header: {
+                    Text("Folding When a File Opens")
+                } footer: {
+                    Text("Folds you make are remembered per file and win over these.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Editing") {
                     Toggle("Auto-close brackets and quotes", isOn: store.binding(\.autoCloseBrackets))
                     Toggle("Auto-indent new lines", isOn: store.binding(\.autoIndent))
@@ -72,6 +88,31 @@ struct EditorPane: View {
             .formStyle(.grouped)
         }
         .onAppear { if fonts.isEmpty { fonts = Self.fixedPitchFonts() } }
+    }
+
+    /// Turns one `fold_on_open` mode on or off, keeping the others.
+    private func foldMode(_ mode: String) -> Binding<Bool> {
+        let store = model.settings
+        return Binding(
+            get: { store.settings.foldOnOpen.modes.contains(mode) },
+            set: { on in
+                var modes = store.settings.foldOnOpen.modes.filter { $0 != mode }
+                if on { modes.insert(mode, at: 0) }
+                store.update(\.foldOnOpen, FoldOnOpen(modes))
+            })
+    }
+
+    /// The depth part of `fold_on_open` ("" for none).
+    private var foldLevel: Binding<String> {
+        let store = model.settings
+        let isDepth: (String) -> Bool = { $0 == "all" || $0.hasPrefix("level_") }
+        return Binding(
+            get: { store.settings.foldOnOpen.modes.first(where: isDepth) ?? "" },
+            set: { value in
+                var modes = store.settings.foldOnOpen.modes.filter { !isDepth($0) }
+                if !value.isEmpty { modes.append(value) }
+                store.update(\.foldOnOpen, FoldOnOpen(modes))
+            })
     }
 
     private var fontSelection: Binding<String> {

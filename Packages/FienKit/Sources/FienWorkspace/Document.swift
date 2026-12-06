@@ -35,6 +35,9 @@ public final class Document: Identifiable {
     public var gutterMarks: [GutterMark] = []
     /// Last known scroll position (top line) for session restore.
     @ObservationIgnored public var topLine: Int = 0
+    /// The folds `fold_on_open` applied when the file opened. If the folds are still exactly
+    /// these when the file closes, nothing is remembered (the rule will produce them again).
+    @ObservationIgnored public var autoAppliedFolds: [Fold] = []
     @ObservationIgnored public var lspVersion: Int = 0
     /// True while the document has unsaved changes recovered from hot exit.
     public var restoredFromHotExit = false

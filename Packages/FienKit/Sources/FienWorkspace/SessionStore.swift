@@ -15,6 +15,8 @@ public struct SessionState: Codable, Sendable {
         public var selectionHead: Int
         public var topLine: Int
         public var languageID: String?
+        /// The tab's folds when they differ from what `fold_on_open` would produce (absent in older sessions).
+        public var folds: RememberedFolds?
     }
     public struct Group: Codable, Sendable {
         public var tabs: [Tab]
@@ -31,6 +33,8 @@ public struct SessionState: Codable, Sendable {
         public var panelVisible: Bool?
         /// Project folders after the primary `rootPath` (absent in older sessions).
         public var extraRootPaths: [String]?
+        /// Folds of files closed in this window (absent in older sessions).
+        public var foldMemory: [String: RememberedFolds]?
     }
     public var version = 1
     public var windows: [Window] = []
@@ -112,14 +116,15 @@ public final class SessionStore {
                 let sel = d.editor.selections.primary
                 return SessionState.Tab(documentID: d.id, path: d.url?.path, untitledName: d.url == nil ? d.untitledName : nil,
                                         hasBackup: dirty, selectionAnchor: sel.anchor, selectionHead: sel.head,
-                                        topLine: d.topLine, languageID: d.language.id)
+                                        topLine: d.topLine, languageID: d.language.id, folds: ws.foldsToRemember(d))
             }
             let sel = g.selected.flatMap { s in tabs.firstIndex { $0.documentID == s.id } }
             return SessionState.Group(tabs: tabs, selectedIndex: sel)
         }
         return SessionState.Window(id: ws.id, rootPath: ws.rootURL?.path, groups: groups, activeGroup: ws.activeGroupIndex,
                                    splitAxis: ws.splitAxis, frame: frame, sidebarVisible: sidebarVisible, panelVisible: panelVisible,
-                                   extraRootPaths: ws.folders.count > 1 ? ws.folders.dropFirst().map(\.url.path) : nil)
+                                   extraRootPaths: ws.folders.count > 1 ? ws.folders.dropFirst().map(\.url.path) : nil,
+                                   foldMemory: ws.foldMemory.isEmpty ? nil : ws.foldMemory)
     }
 
     /// Rebuilds a workspace from saved state. Missing files are skipped unless they have a backup.
@@ -132,6 +137,7 @@ public final class SessionStore {
         }
         ws.groups = []
         ws.splitAxis = w.splitAxis
+        ws.restoreFoldMemory(w.foldMemory ?? [:])
         for (gi, g) in w.groups.enumerated() {
             ws.groups.append(EditorGroup())
             for (ti, t) in g.tabs.enumerated() {
@@ -163,6 +169,11 @@ public final class SessionStore {
                 let len = doc.editor.buffer.length
                 doc.editor.setSelection(Selection(anchor: min(t.selectionAnchor, len), head: min(t.selectionHead, len)))
                 doc.topLine = t.topLine
+                if let f = t.folds, f.lineCount == doc.editor.buffer.lineCount, doc.kind == .text, !doc.isMapped {
+                    doc.editor.restoreFolds(f.foldList)
+                } else {
+                    ws.applyInitialFolds(doc)
+                }
                 ws.adopt(doc, inGroup: gi, select: g.selectedIndex == ti)
             }
         }

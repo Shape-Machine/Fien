@@ -4,7 +4,13 @@ import Observation
 public enum FienPaths {
     /// `~/Library/Application Support/Fien`
     public static var supportDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        #if DEBUG
+        // Debug builds only: run against a separate folder (settings, keymap, session, themes).
+        if let dir = ProcessInfo.processInfo.environment["FIEN_SUPPORT_DIR"], !dir.isEmpty {
+            return URL(fileURLWithPath: dir, isDirectory: true)
+        }
+        #endif
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Fien", isDirectory: true)
     }
     public static var settingsFile: URL { supportDirectory.appendingPathComponent("settings.json") }

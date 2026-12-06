@@ -95,21 +95,7 @@ extension Editor {
     public func foldAll(level: Int? = nil) {
         guard buffer.lineCount < 500_000 else { return }
         display.unfoldAll()
-        let tab = config.tabSize
-        var levelWidths: [Int] = []
-        var l = 0
-        while l < buffer.lineCount {
-            if let w = Editor.indentWidth(buffer.lineBytes(l), tabSize: tab) {
-                while let last = levelWidths.last, last > w { levelWidths.removeLast() }
-                if levelWidths.last != w { levelWidths.append(w) }
-                let depth = levelWidths.count
-                if level == nil || depth == level!, let f = foldRange(at: l) {
-                    display.fold(f)
-                    if level == nil { l = f.end + 1; continue }
-                }
-            }
-            l += 1
-        }
+        for f in levelFolds(level: level) { display.fold(f) }
         moveCaretsOutOfFolds()
         notifyDisplayChanged()
     }
