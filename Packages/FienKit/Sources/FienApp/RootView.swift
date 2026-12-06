@@ -371,7 +371,9 @@ struct EmptyGroupView: View {
     let colors: ThemeColors
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: "text.cursor").font(.system(size: 34, weight: .ultraLight)).foregroundStyle(colors.secondary)
+            FienMark(lineColor: colors.secondary, accent: colors.accent)
+                .frame(width: 58, height: 41)
+                .padding(.bottom, 6)
             VStack(alignment: .leading, spacing: 6) {
                 hint("Goto Anything", "⌘P")
                 hint("Command Palette", "⇧⌘P")
@@ -386,6 +388,36 @@ struct EmptyGroupView: View {
     func hint(_ t: String, _ k: String) -> some View {
         HStack { Text(t).foregroundStyle(colors.secondary); Spacer(minLength: 24); Text(k).foregroundStyle(colors.secondary).monospaced() }
             .font(.ui(12)).frame(width: 220)
+    }
+}
+
+/// Fien's icon artwork (the lines, selected line and caret of `App/AppIcon.icon`) drawn flat in
+/// theme colors, for empty editor panes.
+struct FienMark: View {
+    let lineColor: Color
+    let accent: Color
+
+    /// Bars in the icon's 1024-point space: x, y, width, opacity; `nil` opacity = the accent line.
+    private static let bars: [(x: CGFloat, y: CGFloat, w: CGFloat, opacity: Double?)] = [
+        (186, 271, 522, 0.55), (286, 397, 552, 0.8), (286, 524, 373, nil), (186, 651, 452, 0.4),
+    ]
+    private static let box = CGRect(x: 186, y: 271, width: 652, height: 460)
+
+    var body: some View {
+        Canvas { ctx, size in
+            let k = min(size.width / Self.box.width, size.height / Self.box.height)
+            func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect {
+                CGRect(x: (x - Self.box.minX) * k, y: (y - Self.box.minY) * k, width: w * k, height: h * k)
+            }
+            for b in Self.bars {
+                let r = rect(b.x, b.y, b.w, 80)
+                let path = Path(roundedRect: r, cornerRadius: r.height / 2)
+                if let o = b.opacity { ctx.fill(path, with: .color(lineColor.opacity(o))) } else { ctx.fill(path, with: .color(accent)) }
+            }
+            let caret = rect(685, 507, 22, 114)
+            ctx.fill(Path(roundedRect: caret, cornerRadius: caret.width / 2), with: .color(lineColor))
+        }
+        .accessibilityHidden(true)
     }
 }
 
