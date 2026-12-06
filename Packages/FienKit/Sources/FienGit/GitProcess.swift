@@ -8,6 +8,8 @@ public enum GitError: Error, Sendable, Equatable {
     case commandFailed(status: Int32, stderr: String)
     /// The process could not be launched.
     case launchFailed(String)
+    /// git ran longer than `GitRunner.timeout` and was stopped.
+    case timedOut
 }
 
 /// Output of a finished git invocation.
@@ -63,8 +65,30 @@ enum GitRunner {
         /// released when the process exits, a pipe's end-of-file callback could be dropped and
         /// the continuation would never resume.
         private var keepAlive: [AnyObject] = []
+        private weak var process: Process?
+        /// Set when the run is stopped (timeout or cancellation): the run throws it.
+        private var stopError: Error?
 
         init(_ cont: CheckedContinuation<GitOutput, Error>) { self.cont = cont }
+
+        /// Records the process to stop. Returns false if the run was already stopped.
+        func attach(_ p: Process) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            process = p
+            return stopError == nil && cont != nil
+        }
+
+        /// Stops the run: terminates git and throws `error` once its pipes close, or after a
+        /// short grace period if a child of git keeps them open.
+        func stop(with error: Error) {
+            lock.lock()
+            guard cont != nil, stopError == nil else { lock.unlock(); return }
+            stopError = error
+            let p = process
+            lock.unlock()
+            if let p, p.isRunning { p.terminate() }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [self] in fail(error) }
+        }
 
         func retain(_ objects: [AnyObject]) { lock.lock(); keepAlive = objects; lock.unlock() }
 
@@ -84,8 +108,9 @@ enum GitRunner {
             cont = nil
             keepAlive = []
             let result = GitOutput(status: status, stdout: out, stderr: err)
+            let stopped = stopError
             lock.unlock()
-            c.resume(returning: result)
+            if let stopped { c.resume(throwing: stopped) } else { c.resume(returning: result) }
         }
 
         func fail(_ e: Error) {
@@ -104,46 +129,77 @@ enum GitRunner {
         }
     }
 
-    private static func launch(_ git: URL, _ arguments: [String], in directory: URL) async throws -> GitOutput {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<GitOutput, Error>) in
-            let process = Process()
-            process.executableURL = git
-            process.arguments = arguments
-            process.currentDirectoryURL = directory
-            process.qualityOfService = .utility
-            var env = ProcessInfo.processInfo.environment
-            env["GIT_OPTIONAL_LOCKS"] = "0"
-            env["LC_ALL"] = "C"
-            env["GIT_TERMINAL_PROMPT"] = "0"
-            env["GIT_PAGER"] = "cat"
-            env.removeValue(forKey: "GIT_DIR")
-            env.removeValue(forKey: "GIT_WORK_TREE")
-            env.removeValue(forKey: "GIT_INDEX_FILE")
-            process.environment = env
-            let outPipe = Pipe()
-            let errPipe = Pipe()
-            process.standardOutput = outPipe
-            process.standardError = errPipe
-            process.standardInput = FileHandle.nullDevice
-            let c = Collector(cont)
-            c.retain([process, outPipe, errPipe])
-            outPipe.fileHandleForReading.readabilityHandler = { h in
-                let d = h.availableData
-                if d.isEmpty { h.readabilityHandler = nil; c.finishOne() } else { c.append(d, toErr: false) }
+    /// How long one git invocation may run before it is stopped (a hung git would otherwise hold
+    /// one of the `limiter` slots forever).
+    nonisolated(unsafe) static var timeout: TimeInterval = 30
+
+    /// Runs `executable` and collects its output. Cancelling the calling task, or running past
+    /// `timeout`, terminates the process and throws (`CancellationError` / `GitError.timedOut`).
+    static func launch(_ executable: URL, _ arguments: [String], in directory: URL,
+                       timeout: TimeInterval = GitRunner.timeout) async throws -> GitOutput {
+        let holder = CollectorHolder()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<GitOutput, Error>) in
+                let c = Collector(cont)
+                holder.set(c)
+                if Task.isCancelled { c.fail(CancellationError()); return }
+                let process = Process()
+                process.executableURL = executable
+                process.arguments = arguments
+                process.currentDirectoryURL = directory
+                process.qualityOfService = .utility
+                var env = ProcessInfo.processInfo.environment
+                env["GIT_OPTIONAL_LOCKS"] = "0"
+                env["LC_ALL"] = "C"
+                env["GIT_TERMINAL_PROMPT"] = "0"
+                env["GIT_PAGER"] = "cat"
+                env.removeValue(forKey: "GIT_DIR")
+                env.removeValue(forKey: "GIT_WORK_TREE")
+                env.removeValue(forKey: "GIT_INDEX_FILE")
+                process.environment = env
+                let outPipe = Pipe()
+                let errPipe = Pipe()
+                process.standardOutput = outPipe
+                process.standardError = errPipe
+                process.standardInput = FileHandle.nullDevice
+                c.retain([process, outPipe, errPipe])
+                outPipe.fileHandleForReading.readabilityHandler = { h in
+                    let d = h.availableData
+                    if d.isEmpty { h.readabilityHandler = nil; c.finishOne() } else { c.append(d, toErr: false) }
+                }
+                errPipe.fileHandleForReading.readabilityHandler = { h in
+                    let d = h.availableData
+                    if d.isEmpty { h.readabilityHandler = nil; c.finishOne() } else { c.append(d, toErr: true) }
+                }
+                process.terminationHandler = { p in c.exited(p.terminationStatus) }
+                guard c.attach(process) else {
+                    outPipe.fileHandleForReading.readabilityHandler = nil
+                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    return
+                }
+                do {
+                    try process.run()
+                } catch {
+                    outPipe.fileHandleForReading.readabilityHandler = nil
+                    errPipe.fileHandleForReading.readabilityHandler = nil
+                    c.fail(GitError.launchFailed(String(describing: error)))
+                    return
+                }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { [weak c] in
+                    c?.stop(with: GitError.timedOut)
+                }
             }
-            errPipe.fileHandleForReading.readabilityHandler = { h in
-                let d = h.availableData
-                if d.isEmpty { h.readabilityHandler = nil; c.finishOne() } else { c.append(d, toErr: true) }
-            }
-            process.terminationHandler = { p in c.exited(p.terminationStatus) }
-            do {
-                try process.run()
-            } catch {
-                outPipe.fileHandleForReading.readabilityHandler = nil
-                errPipe.fileHandleForReading.readabilityHandler = nil
-                c.fail(GitError.launchFailed(String(describing: error)))
-            }
+        } onCancel: {
+            holder.collector?.stop(with: CancellationError())
         }
+    }
+
+    /// Lets the cancellation handler reach the collector created inside the continuation.
+    private final class CollectorHolder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Collector?
+        func set(_ c: Collector) { lock.lock(); value = c; lock.unlock() }
+        var collector: Collector? { lock.lock(); defer { lock.unlock() }; return value }
     }
 
     /// Runs git and throws `GitError.commandFailed` on a non-zero exit status.

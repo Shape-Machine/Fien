@@ -31,14 +31,27 @@ extension Workspace {
         guard doc.kind == .text, !doc.isMapped else { return }
         let lines = doc.editor.buffer.lineCount
         if let path = doc.url?.standardizedFileURL.path, let r = foldMemory[path], r.lineCount == lines {
-            doc.editor.restoreFolds(r.foldList)
-            doc.autoAppliedFolds = []
+            restoreRememberedFolds(doc, r)
             return
         }
+        applyOpenRule(doc)
+    }
+
+    /// Applies the language's `fold_on_open` rule and records what it folded.
+    private func applyOpenRule(_ doc: Document) {
+        doc.autoAppliedFolds = []
         let rule = settingsStore.settings(forLanguage: doc.language.id).foldOnOpen.autoFold
         guard !rule.isEmpty else { return }
         doc.editor.applyAutoFold(rule, language: doc.language)
         doc.autoAppliedFolds = doc.editor.display.folds
+    }
+
+    /// Restores remembered folds. `autoAppliedFolds` is still set to what the open rule would
+    /// produce, so remembered state that differs from the rule (even "nothing folded") is kept
+    /// when the file closes again.
+    public func restoreRememberedFolds(_ doc: Document, _ remembered: RememberedFolds) {
+        applyOpenRule(doc)
+        doc.editor.restoreFolds(remembered.foldList)
     }
 
     /// Folds worth saving for a document, or nil when the open rule would recreate them.
@@ -50,9 +63,13 @@ extension Workspace {
     }
 
     /// Replaces the remembered folds (session restore).
-    public func restoreFoldMemory(_ memory: [String: RememberedFolds]) {
+    /// `order` lists paths least recently closed first; paths missing from it (older sessions)
+    /// are treated as the oldest.
+    public func restoreFoldMemory(_ memory: [String: RememberedFolds], order: [String]? = nil) {
         foldMemory = memory
-        foldMemoryOrder = memory.keys.sorted()
+        var seen = Set<String>()
+        let kept = (order ?? []).filter { memory[$0] != nil && seen.insert($0).inserted }
+        foldMemoryOrder = memory.keys.filter { !seen.contains($0) }.sorted() + kept
     }
 
     /// Records a closing document's folds (or forgets them when the open rule covers them).

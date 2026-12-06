@@ -184,4 +184,16 @@ import Testing
         #expect(try ww("gsym", "goToSymbol"))          // camelCase boundaries count as word starts
         #expect(try !ww("sort", "File: Close Other Tabs"))
     }
+
+    @Test func wordwiseMatchesBeyondTheLimitAreKept() {
+        // Many scattered matches that outscore the one word-wise title must not push it out.
+        var titles = (0..<50).map { "gxxxs\($0)" }
+        titles.append("Go to the Symbol")
+        // Precondition: plain fuzzy ranking puts it outside the top 5.
+        let fuzzyTop = FuzzyMatcher.rank(query: "gs", candidates: titles, limit: 5).map { titles[$0.index] }
+        #expect(!fuzzyTop.contains("Go to the Symbol"))
+        let ranked = FuzzyMatcher.rankTitles(query: "gs", titles: titles, limit: 5)
+        #expect(ranked.map { titles[$0.index] } == ["Go to the Symbol"])
+        #expect(FuzzyMatcher.rankTitles(query: "x", titles: titles, limit: 5).count == 5)
+    }
 }

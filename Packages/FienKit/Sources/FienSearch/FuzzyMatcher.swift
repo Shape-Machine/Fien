@@ -411,8 +411,9 @@ extension FuzzyMatcher {
     /// only word-wise matches (see `isWordwise`) unless none are, in which case the fuzzy results
     /// are returned so a sloppy query still finds something.
     public static func rankTitles(query: String, titles: [String], limit: Int) -> [(index: Int, match: FuzzyMatch)] {
-        let ranked = rank(query: query, candidates: titles, limit: limit)
+        // Filter before applying `limit`: a word-wise match can rank below many scattered ones.
+        let ranked = rank(query: query, candidates: titles, limit: max(limit, titles.count))
         let wordwise = ranked.filter { isWordwise($0.match, in: titles[$0.index]) }
-        return wordwise.isEmpty ? ranked : wordwise
+        return Array((wordwise.isEmpty ? ranked : wordwise).prefix(limit))
     }
 }

@@ -35,6 +35,8 @@ public struct SessionState: Codable, Sendable {
         public var extraRootPaths: [String]?
         /// Folds of files closed in this window (absent in older sessions).
         public var foldMemory: [String: RememberedFolds]?
+        /// `foldMemory` paths, least recently closed first (absent in older sessions).
+        public var foldMemoryOrder: [String]?
     }
     public var version = 1
     public var windows: [Window] = []
@@ -124,7 +126,8 @@ public final class SessionStore {
         return SessionState.Window(id: ws.id, rootPath: ws.rootURL?.path, groups: groups, activeGroup: ws.activeGroupIndex,
                                    splitAxis: ws.splitAxis, frame: frame, sidebarVisible: sidebarVisible, panelVisible: panelVisible,
                                    extraRootPaths: ws.folders.count > 1 ? ws.folders.dropFirst().map(\.url.path) : nil,
-                                   foldMemory: ws.foldMemory.isEmpty ? nil : ws.foldMemory)
+                                   foldMemory: ws.foldMemory.isEmpty ? nil : ws.foldMemory,
+                                   foldMemoryOrder: ws.foldMemory.isEmpty ? nil : ws.foldMemoryOrder)
     }
 
     /// Rebuilds a workspace from saved state. Missing files are skipped unless they have a backup.
@@ -137,7 +140,7 @@ public final class SessionStore {
         }
         ws.groups = []
         ws.splitAxis = w.splitAxis
-        ws.restoreFoldMemory(w.foldMemory ?? [:])
+        ws.restoreFoldMemory(w.foldMemory ?? [:], order: w.foldMemoryOrder)
         for (gi, g) in w.groups.enumerated() {
             ws.groups.append(EditorGroup())
             for (ti, t) in g.tabs.enumerated() {
@@ -170,7 +173,7 @@ public final class SessionStore {
                 doc.editor.setSelection(Selection(anchor: min(t.selectionAnchor, len), head: min(t.selectionHead, len)))
                 doc.topLine = t.topLine
                 if let f = t.folds, f.lineCount == doc.editor.buffer.lineCount, doc.kind == .text, !doc.isMapped {
-                    doc.editor.restoreFolds(f.foldList)
+                    ws.restoreRememberedFolds(doc, f)
                 } else {
                     ws.applyInitialFolds(doc)
                 }

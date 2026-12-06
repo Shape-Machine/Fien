@@ -192,17 +192,75 @@ extension TextBuffer {
 
     // MARK: - Saving
 
-    /// Writes the buffer atomically, converting line endings and encoding.
+    /// Writes the buffer, converting line endings and encoding.
+    ///
+    /// Normally writes a temporary file next to the target and renames it over the target, so a
+    /// failed save never leaves a half-written file; the original's permissions, group, extended
+    /// attributes (tags, Finder info, quarantine) and ACL are copied across. When replacing the
+    /// file would change what it is — it has other hard links, belongs to another user, or sits in
+    /// a folder we cannot create files in — the content is prepared in a temporary file first and
+    /// then written into the existing file in place (not for memory-mapped buffers).
     /// `rawLineEndings`: write bytes exactly as stored (used for memory-mapped files).
     public func write(to url: URL, encoding: TextEncoding, lineEnding: LineEnding, rawLineEndings: Bool = false) throws {
         let fm = FileManager.default
         let target = url.resolvingSymlinksInPath()
         let dir = target.deletingLastPathComponent()
-        let tmp = dir.appendingPathComponent(".\(target.lastPathComponent).fien-\(UUID().uuidString.prefix(8))")
-
         let existingAttrs = try? fm.attributesOfItem(atPath: target.path)
+
+        // Memory-mapped buffers (`rawLineEndings`) read from the target itself: overwriting it in
+        // place would pull the pages out from under them, so they always use a new file.
+        if !rawLineEndings, let attrs = existingAttrs, Self.mustWriteInPlace(attrs, directory: dir) {
+            let tmp = fm.temporaryDirectory.appendingPathComponent("fien-save-\(UUID().uuidString)")
+            try writeNewFile(at: tmp, encoding: encoding, lineEnding: lineEnding, rawLineEndings: rawLineEndings)
+            defer { try? fm.removeItem(at: tmp) }
+            try Self.copyContents(of: tmp, intoExisting: target)
+            return
+        }
+
+        let tmp = dir.appendingPathComponent(".\(target.lastPathComponent).fien-\(UUID().uuidString.prefix(8))")
+        try writeNewFile(at: tmp, encoding: encoding, lineEnding: lineEnding, rawLineEndings: rawLineEndings)
+        if let attrs = existingAttrs {
+            _ = copyfile(target.path, tmp.path, nil, copyfile_flags_t(COPYFILE_XATTR | COPYFILE_ACL))
+            var keep: [FileAttributeKey: Any] = [:]
+            if let perms = attrs[.posixPermissions] { keep[.posixPermissions] = perms }
+            if let group = attrs[.groupOwnerAccountID] { keep[.groupOwnerAccountID] = group }
+            try? fm.setAttributes(keep, ofItemAtPath: tmp.path)
+        }
+        if rename(tmp.path, target.path) != 0 {
+            let err = String(cString: strerror(errno))
+            try? fm.removeItem(at: tmp)
+            throw BufferError.io(err)
+        }
+    }
+
+    /// Whether replacing the file with a new one would change it beyond its content.
+    static func mustWriteInPlace(_ attrs: [FileAttributeKey: Any], directory: URL) -> Bool {
+        if let links = attrs[.referenceCount] as? NSNumber, links.intValue > 1 { return true }
+        if let owner = attrs[.ownerAccountID] as? NSNumber, owner.uint32Value != getuid() { return true }
+        return !FileManager.default.isWritableFile(atPath: directory.path)
+    }
+
+    /// Overwrites `target`'s content with `source`'s, keeping the file itself (inode, owner, links).
+    static func copyContents(of source: URL, intoExisting target: URL) throws {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        let output: FileHandle
+        do { output = try FileHandle(forWritingTo: target) } catch {
+            throw BufferError.io("You don't have permission to write \(target.lastPathComponent).")
+        }
+        defer { try? output.close() }
+        try output.truncate(atOffset: 0)
+        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty {
+            try output.write(contentsOf: chunk)
+        }
+        try output.synchronize()
+    }
+
+    /// Writes the converted content to a new file at `path`. Removes it on failure.
+    private func writeNewFile(at tmp: URL, encoding: TextEncoding, lineEnding: LineEnding, rawLineEndings: Bool) throws {
+        let fm = FileManager.default
         guard fm.createFile(atPath: tmp.path, contents: nil) else {
-            throw BufferError.io("Cannot create temporary file in \(dir.path)")
+            throw BufferError.io("Cannot create temporary file in \(tmp.deletingLastPathComponent().path)")
         }
         do {
             let handle = try FileHandle(forWritingTo: tmp)
@@ -249,14 +307,6 @@ extension TextBuffer {
         } catch {
             try? fm.removeItem(at: tmp)
             throw error
-        }
-        if let perms = existingAttrs?[.posixPermissions] {
-            try? fm.setAttributes([.posixPermissions: perms], ofItemAtPath: tmp.path)
-        }
-        if rename(tmp.path, target.path) != 0 {
-            let err = String(cString: strerror(errno))
-            try? fm.removeItem(at: tmp)
-            throw BufferError.io(err)
         }
     }
 }

@@ -96,4 +96,43 @@ import FienSettings
         #expect(tab.editor.display.folds == [Fold(header: 5, end: 9)])
         #expect(restored.foldMemory[other.standardizedFileURL.path]?.foldList == [Fold(header: 0, end: 2)])
     }
+
+    @Test func unfoldingEverythingStaysRememberedAcrossReopens() throws {
+        let (ws, file) = try setUp(settings: #"{ "fold_on_open": "imports" }"#)
+        var doc = try ws.open(file)
+        doc.editor.unfoldAll()
+        ws.close(doc, force: true)
+        // Reopened from memory and closed untouched: "nothing folded" must still be remembered.
+        doc = try ws.open(file)
+        #expect(doc.editor.display.folds.isEmpty)
+        ws.close(doc, force: true)
+        doc = try ws.open(file)
+        #expect(doc.editor.display.folds.isEmpty)
+    }
+
+    @Test func memoryMatchingTheRuleIsForgotten() throws {
+        let (ws, file) = try setUp(settings: #"{ "fold_on_open": "imports" }"#)
+        var doc = try ws.open(file)
+        doc.editor.unfoldAll()
+        ws.close(doc, force: true)
+        doc = try ws.open(file)
+        doc.editor.restoreFolds([Fold(header: 2, end: 3)])   // the import fold again: same as the rule
+        ws.close(doc, force: true)
+        #expect(ws.foldMemory.isEmpty)
+    }
+
+    @Test func foldMemoryKeepsItsOrderAcrossSessions() throws {
+        let (ws, _) = try setUp(settings: "{}")
+        let a = RememberedFolds(lineCount: 3, folds: [Fold(header: 0, end: 2)])
+        ws.restoreFoldMemory(["/z": a, "/a": a, "/m": a], order: ["/z", "/a", "/m", "/gone"])
+        #expect(ws.foldMemoryOrder == ["/z", "/a", "/m"])
+        let saved = SessionStore.capture(ws, hotExit: false, frame: nil, sidebarVisible: true, panelVisible: false)
+        let decoded = try JSONDecoder().decode(SessionState.Window.self, from: JSONEncoder().encode(saved))
+        let store = SessionStore(directory: URL(filePath: NSTemporaryDirectory()).appending(path: "fienfold-session-\(UUID().uuidString)"))
+        let restored = store.restore(decoded, settingsStore: ws.settingsStore)
+        #expect(restored.foldMemoryOrder == ["/z", "/a", "/m"])
+        // Older sessions without an order: unknown paths count as the oldest.
+        ws.restoreFoldMemory(["/b": a, "/a": a, "/c": a], order: ["/c"])
+        #expect(ws.foldMemoryOrder == ["/a", "/b", "/c"])
+    }
 }
