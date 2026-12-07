@@ -59,7 +59,7 @@ If a UI change makes a screenshot misleading, or adds a feature worth showing, u
 
 ## 5. Write release notes
 
-From `git log <last tag>..HEAD --oneline`, or the full log for the first release, write `build/release/NOTES.md`:
+From `git log <last tag>..HEAD --oneline`, or the full log for the first release, write `build/NOTES-<version>.md` (not under `build/release/`, which `release.sh` deletes):
 
 - `# Fien <version>` as the title.
 - One line per user-visible change, starting with a past-tense verb: `Added…`, `Changed…`, `Fixed…`.
@@ -98,7 +98,7 @@ The output is `build/release/Fien-<version>.dmg` and `.zip`, plus their SHA-256 
 git push origin main
 git push origin v<version>
 gh release create v<version> build/release/Fien-<version>.dmg build/release/Fien-<version>.zip \
-  --title "Fien <version>" --notes-file build/release/NOTES.md --verify-tag
+  --title "Fien <version>" --notes-file build/NOTES-<version>.md --verify-tag
 ```
 
 - An **ad-hoc** DMG goes up with `--prerelease`. Add this line to the end of the notes: `Not notarized: open Fien with right-click ▸ Open the first time.`
