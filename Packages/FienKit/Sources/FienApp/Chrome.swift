@@ -87,6 +87,16 @@ struct SidebarView: View {
                                     .simultaneousGesture(TapGesture(count: 2).onEnded {
                                         if row.node.isDirectory { tree.toggle(row.node) }
                                     })
+                                    // A click on a row that is already selected doesn't change the
+                                    // selection, so `onChange(of: selection)` can't reopen a file
+                                    // whose tab was closed. Open it here too (openFile only focuses
+                                    // the tab if it's already open).
+                                    .simultaneousGesture(TapGesture().onEnded {
+                                        if !row.node.isDirectory, selection == row.node.url,
+                                           controller.workspace.activeDocument?.url != row.node.url {
+                                            controller.openFile(row.node.url)
+                                        }
+                                    })
                                     .contextMenu { menu(for: row.node, tree: tree) }
                             }
                         }

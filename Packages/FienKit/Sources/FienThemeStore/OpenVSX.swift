@@ -40,7 +40,7 @@ public enum CatalogSort: String, CaseIterable, Sendable {
     var apiValue: String {
         switch self {
         case .popular: "downloadCount"
-        case .rating: "averageRating"
+        case .rating: "rating"   // the API accepts relevance, timestamp, rating, downloadCount
         case .updated: "timestamp"
         case .relevance: "relevance"
         }
