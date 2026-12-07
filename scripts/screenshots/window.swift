@@ -1,5 +1,5 @@
 // Screenshot helper. Usage: window <pid>
-// Prints the window number of the process's largest on-screen window (for `screencapture -l`).
+// Prints the window number of the process's largest window (for `screencapture -l`).
 // It never activates the app, so keystrokes meant for other apps can't land in Fien, and it
 // targets the PID, never the app name, so a copy of Fien the user is running is left alone.
 import AppKit
@@ -9,7 +9,8 @@ guard CommandLine.arguments.count == 2, let pid = Int32(CommandLine.arguments[1]
     exit(2)
 }
 
-let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+// All windows, not just on-screen ones: Fien may open on another Space or behind a full-screen app.
+let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
 let best = list
     .filter { ($0[kCGWindowOwnerPID as String] as? Int32) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
     .max { a, b in

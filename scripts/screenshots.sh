@@ -30,6 +30,10 @@ git -C "$DEMO" add -A
 git -C "$DEMO" -c user.name=Fien -c user.email=fien@localhost commit -qm "Initial commit"
 git -C "$DEMO" apply "$ROOT/scripts/screenshots/changes.patch"
 
+# Never leave a Fien this script started running, even when a step fails.
+CURRENT_PID=""
+trap '[[ -n "$CURRENT_PID" ]] && kill "$CURRENT_PID" 2>/dev/null; true' EXIT
+
 # shot <name> <debug commands> [settle seconds]
 shot() {
   local name="$1" commands="$2" settle="${3:-3}"
@@ -39,6 +43,7 @@ shot() {
   printf '{ "lsp": { "sourcekit-lsp": { "enabled": false } } }\n' >"$support/settings.json"
   FIEN_SUPPORT_DIR="$support" FIEN_SOCKET="$support/fien.sock" FIEN_DEBUG_COMMANDS="add_folder:$DEMO;$commands" "$APP" >"$WORK/$name.log" 2>&1 &
   local pid=$!
+  CURRENT_PID=$pid
   # Debug commands run one per second after launch.
   local n; n=$(awk -F';' '{print NF}' <<<"$commands")
   sleep $((4 + n + settle))
@@ -47,8 +52,18 @@ shot() {
     (( ++tries < 15 )) || { kill "$pid" 2>/dev/null; echo "error: no window for $name (log: $WORK/$name.log)" >&2; exit 1; }
     sleep 1
   done
-  screencapture -x -o -l "$win" "$OUT/$name.png"
+  # A capture can fail while the window is being redrawn or the display is asleep; retry briefly.
+  tries=0
+  # The window is 1280 points wide; anything narrower is a scaled-down capture of a window that
+  # isn't on screen yet (seen when it opens on another Space), so it counts as a failure.
+  until screencapture -x -o -l "$win" "$OUT/$name.png" 2>/dev/null \
+        && (( $(sips -g pixelWidth "$OUT/$name.png" | awk '/pixelWidth/ {print $2}') >= 1280 )); do
+    (( ++tries < 5 )) || { kill "$pid" 2>/dev/null; echo "error: can't capture $name: is the display asleep or locked?" >&2; exit 1; }
+    sleep 2
+    win=$("$HELPER" "$pid" 2>/dev/null) || true
+  done
   kill "$pid"; wait "$pid" 2>/dev/null || true
+  CURRENT_PID=""
   echo "  $OUT/$name.png"
 }
 
