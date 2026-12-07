@@ -7,7 +7,7 @@ A fast, Mac-native plain-text and code editor with no AI features. It should fee
 - **Keyboard first,** Sublime-style. Every command works from the palette and can be rebound.
 - **Native Mac.** Real Mac windows, menus and shortcuts, and Liquid Glass chrome.
 - **Plain text only.** No rich text, no word processing, no AI.
-- **Built for the author first,** open source.
+- **Built for the author first,** source-available under the PolyForm Noncommercial License.
 
 ## Platform & Tech
 | Area | Decision |

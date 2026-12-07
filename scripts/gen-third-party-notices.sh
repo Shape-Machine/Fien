@@ -42,8 +42,6 @@ SPM=(
   "swiftterm|SwiftTerm|MIT|LICENSE"
   "swifttreesitter|SwiftTreeSitter|BSD-3-Clause|LICENSE"
   "tree-sitter|tree-sitter (runtime library)|MIT|LICENSE"
-  "swift-markdown|swift-markdown|Apache-2.0|LICENSE.txt NOTICE.txt"
-  "swift-cmark|swift-cmark (cmark-gfm)|BSD-2-Clause and others (see below)|COPYING"
   "swift-collections|swift-collections|Apache-2.0 with Runtime Library Exception|LICENSE.txt"
 )
 checkout_dir() { case "$1" in swiftterm) echo SwiftTerm;; swifttreesitter) echo SwiftTreeSitter;; *) echo "$1";; esac; }
@@ -128,7 +126,7 @@ trap 'rm -f "$TMP" "$TMPC"' EXIT
 
   rule; echo "nvim-treesitter (github.com/nvim-treesitter/nvim-treesitter)"
   echo "Portions of the bundled tree-sitter highlight and injection queries are adapted from"
-  echo "nvim-treesitter. Licence: Apache License 2.0 (full text reproduced above with swift-markdown,"
+  echo "nvim-treesitter. Licence: Apache License 2.0 (full text reproduced above with swift-collections,"
   echo "and at https://www.apache.org/licenses/LICENSE-2.0)."
   rule; echo
 } >"$TMP"

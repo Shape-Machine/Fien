@@ -106,6 +106,10 @@ public final class AppController: NSObject, NSApplicationDelegate {
                     }
                     continue
                 }
+                if id.hasPrefix("add_folder:") {
+                    w.addFolder(URL(fileURLWithPath: String(id.dropFirst("add_folder:".count))))
+                    continue
+                }
                 if id.hasPrefix("open:") {
                     _ = w.openFile(URL(fileURLWithPath: String(id.dropFirst("open:".count))))
                     continue

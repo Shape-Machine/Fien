@@ -151,7 +151,7 @@ public final class GitCoordinator {
             switch result {
             case .success(let snap):
                 if self.statusError != nil { self.statusError = nil }
-                self.applyRefresh(status: snap.fileStatusesIncludingParents, head: snap.headState, repo: repo, changed: changed)
+                self.applyRefresh(status: snap.fileStatusesIncludingParents, fileCount: Set(snap.changes.map(\.path)).count, head: snap.headState, repo: repo, changed: changed)
                 if self.tracksChanges, snap != self.snapshot { self.snapshot = snap }
                 self.statusRevision += 1
             case .failure(let error):
@@ -169,9 +169,11 @@ public final class GitCoordinator {
         }
     }
 
-    private func applyRefresh(status: [String: GitFileStatus], head: GitRepository.HeadState, repo: GitRepository, changed: Set<String>) {
+    /// `status` also has entries for the parent folders of changed files (for sidebar badges), so
+    /// the changed-file count comes separately.
+    private func applyRefresh(status: [String: GitFileStatus], fileCount: Int, head: GitRepository.HeadState, repo: GitRepository, changed: Set<String>) {
         if branch != head.branch { branch = head.branch }
-        if changedCount != status.count { changedCount = status.count }
+        if changedCount != fileCount { changedCount = fileCount }
         tree?.applyGitStatus(status, repoRoot: repo.root)
         if Self.headMoved(previous: knownHead, current: head.oid) {
             // HEAD moved (commit, checkout, reset): drop cached blobs and recompute every gutter.

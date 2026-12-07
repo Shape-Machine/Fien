@@ -1,0 +1,3 @@
+Ideas
+- recurring entries
+- export to CSV

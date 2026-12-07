@@ -17,3 +17,8 @@ All user-facing text, and the text of docs, commit messages and code comments, m
 
 - [SPEC.md](SPEC.md): product spec and principles.
 - [PLAN.md](PLAN.md): implementation plan.
+- [LICENSE](LICENSE): PolyForm Noncommercial 1.0.0. Contributions need the CLA in [docs/CLA.md](docs/CLA.md); see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Releasing
+
+Use the `fien-release` skill ([.claude/skills/fien-release/SKILL.md](.claude/skills/fien-release/SKILL.md)). It bumps the version, runs the tests, refreshes the README screenshots (`scripts/screenshots.sh`), writes release notes, commits, tags, and builds the DMG (`scripts/release.sh`). After any UI change that a screenshot shows, rerun `scripts/screenshots.sh`.
