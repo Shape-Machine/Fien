@@ -137,7 +137,9 @@ public enum FienIPC {
     }
 }
 
-public enum IPCError: Error, CustomStringConvertible, Sendable {
+/// A socket or protocol failure. The text is written for the command line (`fien: <text>`):
+/// lowercase start, no trailing period, so it also composes as the reason part of a message.
+public enum IPCError: Error, CustomStringConvertible, Sendable, LocalizedError {
     case socketPathTooLong(String)
     case unreachable(String, errno: Int32)
     case alreadyRunning(String)
@@ -149,14 +151,22 @@ public enum IPCError: Error, CustomStringConvertible, Sendable {
 
     public var description: String {
         switch self {
-        case .socketPathTooLong(let p): "Socket path is too long (must be < 104 bytes): \(p)"
-        case .unreachable(let p, let e): "Cannot connect to Fien at \(p): \(String(cString: strerror(e)))"
-        case .alreadyRunning(let p): "Another Fien instance is already listening on \(p)"
-        case .system(let what, let e): "\(what) failed: \(String(cString: strerror(e)))"
-        case .timedOut: "Timed out waiting for Fien"
-        case .connectionClosed: "Connection to Fien closed unexpectedly"
-        case .messageTooLarge: "IPC message too large"
-        case .malformed(let why): "Malformed IPC message: \(why)"
+        case .socketPathTooLong(let p): "can’t use socket \(p): the path is longer than 103 bytes"
+        case .unreachable(let p, let e): "can’t connect to Fien at \(p): \(Self.reason(e))"
+        case .alreadyRunning(let p): "another Fien instance is already listening on \(p)"
+        case .system(let what, let e): "can’t \(what): \(Self.reason(e))"
+        case .timedOut: "can’t reach Fien: timed out"
+        case .connectionClosed: "can’t reach Fien: the connection closed"
+        case .messageTooLarge: "can’t send the request: it’s too large"
+        case .malformed(let why): "can’t read the message: \(why)"
         }
+    }
+    public var errorDescription: String? { description }
+
+    /// `strerror` text as a reason ("Connection refused" → "connection refused").
+    static func reason(_ e: Int32) -> String {
+        let s = String(cString: strerror(e))
+        guard let f = s.first else { return s }
+        return f.lowercased() + s.dropFirst()
     }
 }

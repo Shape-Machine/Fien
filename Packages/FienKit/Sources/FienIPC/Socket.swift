@@ -24,7 +24,7 @@ enum UnixSocket {
     /// Creates a stream socket with SIGPIPE suppressed and close-on-exec set.
     static func makeSocket() throws -> Int32 {
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw IPCError.system("socket", errno: errno) }
+        guard fd >= 0 else { throw IPCError.system("create a socket", errno: errno) }
         configure(fd)
         return fd
     }
@@ -65,7 +65,7 @@ enum UnixSocket {
                         _ = poll(&p, 1, 1000)
                         continue
                     }
-                    throw IPCError.system("send", errno: errno)
+                    throw IPCError.system("send the request", errno: errno)
                 }
                 offset += n
             }
@@ -88,14 +88,14 @@ enum UnixSocket {
             let pr = poll(&p, 1, waitMs)
             if pr < 0 {
                 if errno == EINTR { continue }
-                throw IPCError.system("poll", errno: errno)
+                throw IPCError.system("wait for Fien", errno: errno)
             }
             if pr == 0 { throw IPCError.timedOut }
 
             let n = chunk.withUnsafeMutableBytes { Darwin.recv(fd, $0.baseAddress, $0.count, 0) }
             if n < 0 {
                 if errno == EINTR || errno == EAGAIN { continue }
-                throw IPCError.system("recv", errno: errno)
+                throw IPCError.system("read the reply", errno: errno)
             }
             if n == 0 { throw IPCError.connectionClosed }
             let start = buffer.count

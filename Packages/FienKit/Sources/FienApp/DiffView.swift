@@ -92,7 +92,7 @@ final class DiffModel {
         let spec = self.spec
         loadTask = Task { [weak self] in
             guard let self else { return }
-            guard let repo = await self.repository() else { self.show("This file isn’t in a git repository."); return }
+            guard let repo = await self.repository() else { self.show("This file isn’t in a Git repository."); return }
             do {
                 let (o, n) = try await Self.load(spec, repo: repo)
                 guard !Task.isCancelled, spec == self.spec else { return }
@@ -172,7 +172,7 @@ final class DiffModel {
         selection = LineSelection()
         textRevision += 1
         if hunks.isEmpty {
-            message = o == nil && n == nil ? "The file isn’t here any more." : "No changes."
+            message = o == nil && n == nil ? "The file isn’t here any more." : "No changes"
         } else {
             message = nil
         }
@@ -254,11 +254,14 @@ final class DiffModel {
             case .revert: _ = try await repo.revert(sel, in: path, expecting: sides)
             }
         }
+        let n = sel.old.count + sel.new.count
+        let lines = "\(n) \(n == 1 ? "line" : "lines")"
+        let done = switch action { case .stage: "Staged \(lines)"; case .unstage: "Unstaged \(lines)"; case .revert: "Reverted \(lines)" }
         Task {
             if let git {
-                if await !git.perform(nil, op), let e = git.lastError { c.app.alert("Couldn’t change \(spec.fileName)", e) }
+                if await git.perform(nil, op) { c.announce(done) } else if let e = git.lastError { c.app.alert("Can’t change \(spec.fileName)", e) }
             } else if let repo = await repository() {
-                do { try await op(repo) } catch { c.app.alert("Couldn’t change \(spec.fileName)", error.localizedDescription) }
+                do { try await op(repo); c.announce(done) } catch { c.app.alert("Can’t change \(spec.fileName)", WorkspaceWindowController.reason(error)) }
             }
             selection = LineSelection()
             reload()
@@ -330,7 +333,7 @@ struct DiffPage: View {
                     Picker("Compare", selection: Binding(get: { spec.mode == .staged }, set: { staged in
                         controller.workspace.openDiffTab(DiffSpec(repoRoot: spec.repoRoot, path: spec.path, mode: staged ? .staged : .unstaged))
                     })) {
-                        Text("Working Tree").tag(false)
+                        Text("Working tree").tag(false)
                         Text("Staged").tag(true)
                     }
                     .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
@@ -338,24 +341,24 @@ struct DiffPage: View {
                 switch spec.mode {
                 case .unstaged:
                     if hasSelection {
-                        Button("Revert Lines") { model.perform(.revert, hunk: nil) }.controlSize(.small)
-                        Button("Stage Lines") { model.perform(.stage, hunk: nil) }.controlSize(.small).buttonStyle(.borderedProminent)
+                        Button("Revert lines") { model.perform(.revert, hunk: nil) }.controlSize(.small)
+                        Button("Stage lines") { model.perform(.stage, hunk: nil) }.controlSize(.small).buttonStyle(.borderedProminent)
                     } else {
-                        Button("Revert File…") { revertFile(spec) }.controlSize(.small).disabled(model.hunks.isEmpty)
-                        Button("Stage File") { stageFile(spec) }.controlSize(.small).disabled(model.hunks.isEmpty)
+                        Button("Revert file…") { revertFile(spec) }.controlSize(.small).disabled(model.hunks.isEmpty)
+                        Button("Stage file") { stageFile(spec) }.controlSize(.small).disabled(model.hunks.isEmpty)
                     }
                 case .staged:
                     if hasSelection {
-                        Button("Unstage Lines") { model.perform(.unstage, hunk: nil) }.controlSize(.small).buttonStyle(.borderedProminent)
+                        Button("Unstage lines") { model.perform(.unstage, hunk: nil) }.controlSize(.small).buttonStyle(.borderedProminent)
                     } else {
-                        Button("Unstage File") { unstageFile(spec) }.controlSize(.small).disabled(model.hunks.isEmpty)
+                        Button("Unstage file") { unstageFile(spec) }.controlSize(.small).disabled(model.hunks.isEmpty)
                     }
                 case .commit:
                     EmptyView()
                 }
                 layoutPicker
-                iconButton("clock.arrow.circlepath", "File History") { controller.showFileHistory(spec.fileURL) }
-                iconButton("doc.text", "Open File") { _ = controller.openFile(spec.fileURL) }
+                iconButton("clock.arrow.circlepath", "File history") { controller.showFileHistory(spec.fileURL) }
+                iconButton("doc.text", "Open file") { _ = controller.openFile(spec.fileURL) }
                     .disabled(!FileManager.default.fileExists(atPath: spec.fileURL.path))
             }
             if dirty {
@@ -373,7 +376,7 @@ struct DiffPage: View {
         let settings = controller.app.settings
         return Picker("Layout", selection: Binding(get: { settings.settings.diffLayout },
                                                    set: { settings.update(\.diffLayout, $0) })) {
-            Image(systemName: "rectangle.split.2x1").help("Side by Side").accessibilityLabel("Side by Side")
+            Image(systemName: "rectangle.split.2x1").help("Side by side").accessibilityLabel("Side by side")
                 .tag(DiffLayoutMode.sideBySide)
             Image(systemName: "rectangle.split.1x2").help("Unified").accessibilityLabel("Unified")
                 .tag(DiffLayoutMode.unified)
@@ -400,7 +403,7 @@ struct DiffPage: View {
 
     private func sideNames(_ spec: DiffSpec) -> (String, String) {
         switch spec.mode {
-        case .unstaged: ("Staged", "Working Tree")
+        case .unstaged: ("Staged", "Working tree")
         case .staged: ("HEAD", "Staged")
         case .commit(_, let short, _, let prev): (prev.map { "\(short)^ · \($0)" } ?? "\(short)^", short)
         }
@@ -421,7 +424,7 @@ struct DiffPage: View {
 
     private func description(_ spec: DiffSpec) -> String {
         let n = model.hunks.count
-        let count = n == 0 ? "" : " · \(n) \(n == 1 ? "change" : "changes")"
+        let count = n == 0 ? "" : " · \(n) \(n == 1 ? "hunk" : "hunks")"
         switch spec.mode {
         case .unstaged: return "Unstaged" + count
         case .staged: return "Staged" + count
@@ -603,9 +606,9 @@ final class DiffTextView: NSView {
         var out: [HeaderButton] = []
         for action in m.actions.reversed() {
             let title = switch action {
-            case .stage: partial ? "Stage Lines" : "Stage"
-            case .unstage: partial ? "Unstage Lines" : "Unstage"
-            case .revert: partial ? "Revert Lines" : "Revert"
+            case .stage: partial ? "Stage lines" : "Stage hunk"
+            case .unstage: partial ? "Unstage lines" : "Unstage hunk"
+            case .revert: partial ? "Revert lines" : "Revert hunk"
             }
             let w = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width + 16
             x -= w
@@ -885,9 +888,9 @@ final class DiffTextView: NSView {
         let has = !m.selection.isEmpty
         for action in m.actions {
             let title = switch action {
-            case .stage: "Stage Selected Lines"
-            case .unstage: "Unstage Selected Lines"
-            case .revert: "Revert Selected Lines…"
+            case .stage: "Stage selected lines"
+            case .unstage: "Unstage selected lines"
+            case .revert: "Revert selected lines…"
             }
             let item = ClosureMenuItem(title: title) { [weak m] in m?.perform(action, hunk: nil) }
             item.isEnabled = has
@@ -896,9 +899,9 @@ final class DiffTextView: NSView {
         if !m.actions.isEmpty { menu.addItem(.separator()) }
         if let i = row(at: p) {
             let r = m.rows[i]
-            menu.addItem(ClosureMenuItem(title: "Open File at This Line") { [weak self] in self?.openFile(at: r) })
+            menu.addItem(ClosureMenuItem(title: "Open file at this line") { [weak self] in self?.openFile(at: r) })
         }
-        menu.addItem(ClosureMenuItem(title: "Copy Selected Lines") { [weak self] in self?.copySelection() })
+        menu.addItem(ClosureMenuItem(title: "Copy selected lines") { [weak self] in self?.copySelection() })
         return menu
     }
 

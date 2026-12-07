@@ -26,11 +26,11 @@ public struct DiffSpec: Sendable, Hashable {
     public var fileName: String { (path as NSString).lastPathComponent }
     public var fileURL: URL { repoRoot.appendingPathComponent(path) }
 
-    /// The tab title: "name.swift (Working Tree)", "(Staged)" or "(abc1234)".
+    /// The tab title: "name.swift (working tree)", "(staged)" or "(abc1234)".
     public var title: String {
         switch mode {
-        case .unstaged: "\(fileName) (Working Tree)"
-        case .staged: "\(fileName) (Staged)"
+        case .unstaged: "\(fileName) (working tree)"
+        case .staged: "\(fileName) (staged)"
         case .commit(_, let short, _, _): "\(fileName) (\(short))"
         }
     }

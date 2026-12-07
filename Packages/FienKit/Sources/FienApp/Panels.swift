@@ -35,7 +35,7 @@ struct PanelContainer: View {
                     }.buttonStyle(.plain)
                 }
                 Spacer()
-                Button { controller.togglePanel(kind, show: false) } label: { Image(systemName: "xmark") }.buttonStyle(.plain).help("Close Panel")
+                Button { controller.togglePanel(kind, show: false) } label: { Image(systemName: "xmark") }.buttonStyle(.plain).help("Close panel")
             }
             .foregroundStyle(colors.secondary)
             .padding(.horizontal, 8)
@@ -99,7 +99,7 @@ struct ProblemsPanel: View {
         let ws = controller.workspace
         let files = lsp.allDiagnostics.keys.sorted { $0.path < $1.path }
         if files.isEmpty {
-            Text("No problems have been detected.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text("No problems").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             List {
                 ForEach(files, id: \.self) { url in

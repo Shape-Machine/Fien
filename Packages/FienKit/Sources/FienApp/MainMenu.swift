@@ -69,9 +69,9 @@ enum MainMenu {
             std("About \(appName)", #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
             sep(),
             cmd("show_preferences", "Settings…"),
-            cmd("show_keybindings", "Key Bindings"),
-            cmd("show_language_servers", "Language Servers…"),
-            cmd("install_cli", "Install ‘fien’ Command…"),
+            cmd("show_keybindings", "Key bindings"),
+            cmd("show_language_servers", "Language servers"),
+            cmd("install_cli", "Install fien command"),
             sep(),
             {
                 let s = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
@@ -81,21 +81,21 @@ enum MainMenu {
             }(),
             sep(),
             std("Hide \(appName)", #selector(NSApplication.hide(_:)), "h"),
-            std("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
-            std("Show All", #selector(NSApplication.unhideAllApplications(_:))),
+            std("Hide others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            std("Show all", #selector(NSApplication.unhideAllApplications(_:))),
             sep(),
             std("Quit \(appName)", #selector(NSApplication.terminate(_:)), "q"),
         ]))
 
         // File
-        let recent = NSMenu(title: "Open Recent")
+        let recent = NSMenu(title: "Open recent")
         for p in AppController.shared.recentFolders.prefix(15) {
             let i = NSMenuItem(title: (p as NSString).abbreviatingWithTildeInPath, action: #selector(MenuDispatcher.openRecent(_:)), keyEquivalent: "")
             i.target = MenuDispatcher.shared
             i.representedObject = p
             recent.addItem(i)
         }
-        let recentItem = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
+        let recentItem = NSMenuItem(title: "Open recent", action: nil, keyEquivalent: "")
         recentItem.submenu = recent
         main.addItem(submenu("File", [
             cmd("new_file"), cmd("new_window"), sep(),
@@ -115,19 +115,19 @@ enum MainMenu {
             std("Copy", #selector(NSText.copy(_:)), "c"),
             std("Paste", #selector(NSText.paste(_:)), "v"),
             cmd("paste_and_indent"),
-            std("Select All", #selector(NSText.selectAll(_:)), "a"),
+            std("Select all", #selector(NSText.selectAll(_:)), "a"),
             sep(),
             submenu("Line", [cmd("indent"), cmd("unindent"), cmd("duplicate_line"), cmd("delete_line"), cmd("swap_line_up"),
                              cmd("swap_line_down"), cmd("join_lines"), cmd("insert_line_after"), cmd("insert_line_before")]),
             submenu("Comment", [cmd("toggle_comment"), cmd("toggle_block_comment")]),
             submenu("Text", [cmd("delete_to_line_start"), cmd("delete_to_line_end"), cmd("transpose"), cmd("trim_trailing_whitespace")]),
-            submenu("Convert Case", [cmd("upper_case", "Upper Case"), cmd("lower_case", "Lower Case"), cmd("title_case", "Title Case"), cmd("swap_case", "Swap Case")]),
+            submenu("Convert case", [cmd("upper_case", "Uppercase"), cmd("lower_case", "Lowercase"), cmd("title_case", "Title case"), cmd("swap_case", "Swap case")]),
             submenu("Sort", [cmd("sort_lines"), cmd("sort_lines_case_sensitive"), cmd("reverse_lines"), cmd("unique_lines")]),
-            submenu("Code Folding", [cmd("fold"), cmd("unfold"), cmd("fold_all"), cmd("unfold_all")]),
+            submenu("Code folding", [cmd("fold"), cmd("unfold"), cmd("fold_all"), cmd("unfold_all")]),
             sep(),
             cmd("auto_complete"),
             {
-                let i = NSMenuItem(title: "Emoji & Symbols", action: #selector(NSApplication.orderFrontCharacterPalette(_:)), keyEquivalent: " ")
+                let i = NSMenuItem(title: "Emoji & symbols", action: #selector(NSApplication.orderFrontCharacterPalette(_:)), keyEquivalent: " ")
                 i.keyEquivalentModifierMask = [.control, .command]
                 return i
             }(),
@@ -151,16 +151,16 @@ enum MainMenu {
         main.addItem(submenu("View", [
             cmd("show_command_palette"), sep(),
             cmd("toggle_side_bar"), cmd("toggle_terminal"), cmd("new_terminal"), cmd("toggle_problems"), cmd("toggle_search_panel"), sep(),
-            submenu("Layout", [cmd("layout_single"), cmd("layout_two_columns"), cmd("layout_three_columns"), cmd("layout_two_rows"),
+            submenu("Layout", [cmd("layout_single", "Single"), cmd("layout_two_columns", "Two columns"), cmd("layout_three_columns", "Three columns"), cmd("layout_two_rows", "Two rows"),
                                sep(), cmd("split_right"), cmd("split_down")]),
             cmd("set_syntax"), cmd("set_indentation"), cmd("toggle_word_wrap"), sep(),
-            cmd("increase_font_size"), cmd("decrease_font_size"), cmd("reset_font_size"), sep(),
-            cmd("select_theme"),
+            cmd("increase_font_size", "Increase font size"), cmd("decrease_font_size", "Decrease font size"), cmd("reset_font_size", "Reset font size"), sep(),
+            cmd("select_theme", "Select theme…"),
             cmd("toggle_full_screen"),
         ]))
 
-        // Goto
-        main.addItem(submenu("Goto", [
+        // Go
+        main.addItem(submenu("Go", [
             cmd("goto_anything"), cmd("goto_symbol"), cmd("goto_workspace_symbol"), cmd("goto_line"), sep(),
             cmd("goto_definition"), cmd("find_references"), cmd("move_to_bracket"), sep(),
             cmd("jump_back"), cmd("jump_forward"), sep(),
@@ -170,10 +170,11 @@ enum MainMenu {
         // Code
         main.addItem(submenu("Code", [
             cmd("rename_symbol"), cmd("code_actions"), cmd("format_document"), cmd("show_hover"), cmd("signature_help"), sep(),
-            cmd("restart_language_servers"), cmd("show_lsp_log"), cmd("show_language_servers"),
+            cmd("restart_language_servers", "Restart language servers"), cmd("show_lsp_log", "Show language server log"),
+            cmd("show_language_servers", "Language servers"),
         ]))
 
-        // Source Control
+        // Git
         main.addItem(submenu("Git", [
             cmd("show_changes"), sep(),
             cmd("git_open_changes"), cmd("git_stage_file"), cmd("git_unstage_file"), cmd("git_file_history"), sep(),
@@ -186,7 +187,7 @@ enum MainMenu {
             std("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             std("Zoom", #selector(NSWindow.performZoom(_:))),
             sep(),
-            std("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
+            std("Bring all to front", #selector(NSApplication.arrangeInFront(_:))),
         ])
         NSApp.windowsMenu = windowMenu.submenu
         main.addItem(windowMenu)

@@ -467,7 +467,7 @@ extension GitRepository {
         guard out.status == 0 else {
             let err = out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
             let msg = err.isEmpty ? out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) : err
-            throw GitCommandError(msg.isEmpty ? "git \(args.first ?? "") failed (\(out.status))" : msg)
+            throw GitCommandError(msg.isEmpty ? "git \(args.first ?? "") exited with status \(out.status)" : msg)
         }
         return out
     }

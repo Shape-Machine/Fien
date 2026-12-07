@@ -29,7 +29,7 @@ struct EditorPane: View {
                     NumberRow(title: "Line height", value: store.binding(\.lineHeight), range: 1...3, step: 0.05, fractionDigits: 2)
                     Toggle("Font ligatures", isOn: store.binding(\.fontLigatures))
                 }
-                Section("Indentation & Wrapping") {
+                Section("Indentation & wrapping") {
                     IntRow(title: "Tab size", value: store.binding(\.tabSize), range: 1...16)
                     Toggle("Insert spaces", isOn: store.binding(\.insertSpaces))
                     Toggle("Detect indentation from file contents", isOn: store.binding(\.detectIndentation))
@@ -63,7 +63,7 @@ struct EditorPane: View {
                         Text("Everything").tag("all")
                     }
                 } header: {
-                    Text("Folding When a File Opens")
+                    Text("Folding when a file opens")
                 } footer: {
                     Text("Folds you make are remembered per file and win over these.")
                         .font(.ui(.caption)).foregroundStyle(.secondary)
@@ -78,7 +78,7 @@ struct EditorPane: View {
                     Toggle("Show completions while typing", isOn: store.binding(\.completionAutoTrigger))
                     Toggle("Suggest words from open documents", isOn: store.binding(\.wordCompletion))
                     Toggle("Spell check prose and comments", isOn: store.binding(\.spellCheck))
-                    Toggle("Show git changes in gutter", isOn: store.binding(\.gitGutter))
+                    Toggle("Show Git changes in gutter", isOn: store.binding(\.gitGutter))
                 }
             }
             .formStyle(.grouped)

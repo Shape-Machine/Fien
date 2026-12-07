@@ -1,14 +1,14 @@
 import Foundation
 
 extension Settings {
-    /// Documented default settings (JSONC). Opened read-only by the app as "Default Settings".
+    /// Documented default settings (JSONC).
     /// Parsing this text yields exactly `Settings()` (verified by tests).
     public static let defaultFileContents: String = #"""
-    // Fien — Default Settings
+    // Fien — default settings
     //
-    // This file is read-only. Copy any setting into your own settings file
-    // (Fien ▸ Settings ▸ Open Settings JSON) to change it. Comments and trailing
-    // commas are allowed in settings files.
+    // This file is read-only. Copy any setting into your own settings file to change it
+    // (Fien ▸ Settings… ▸ Edit settings.json, or the command palette: Settings: Open
+    // settings.json). Comments and trailing commas are allowed in settings files.
     //
     // Per-language overrides use the language id in brackets, e.g.
     //   "[markdown]": { "word_wrap": "on", "font_size": 15 },
@@ -37,7 +37,7 @@ extension Settings {
       "insert_spaces": true,
       // Guess tab_size / insert_spaces from a file's contents when it is opened.
       "detect_indentation": true,
-      // "off" or "on" (wrap at the window edge). Markdown and plain text default to "on".
+      // Wrap long lines at the window edge: "off" or "on".
       "word_wrap": "off",
       // Columns at which to draw vertical rulers, e.g. [80, 120].
       "rulers": [],
@@ -70,8 +70,6 @@ extension Settings {
       // What to fold when a file opens: "none", "imports" (the import block), "comments"
       // (the header comment and comments of 4+ lines), "level_1" / "level_2" / "level_3"
       // (regions at that depth), "all", or a list such as ["imports", "comments"].
-      // Folds you make are remembered per file and win over this setting.
-      // Per language: "[swift]": { "fold_on_open": "level_2" }.
       "fold_on_open": "none",
 
       // ── Layout ───────────────────────────────────────────────────────────
@@ -95,11 +93,11 @@ extension Settings {
       "restore_session": true,
 
       // ── Files & search ───────────────────────────────────────────────────
-      // Names or glob patterns hidden from the sidebar and Go to File.
+      // Names or glob patterns hidden from the sidebar and Go to file.
       "file_exclude_patterns": [".git", ".DS_Store", ".svn", ".hg"],
-      // Names or glob patterns skipped by Find in Files (in addition to file_exclude_patterns).
+      // Names or glob patterns skipped by Find in files, in addition to file_exclude_patterns.
       "search_exclude_patterns": ["node_modules", ".build", "build", "dist", "DerivedData"],
-      // Skip files ignored by .gitignore in the sidebar, Go to File and Find in Files.
+      // Skip files ignored by .gitignore in the sidebar, Go to file and Find in files.
       "respect_gitignore": true,
       // Pick the language for files by pattern, when Fien guesses wrong. A pattern without "/"
       // matches the file name, one with "/" the end of the path; the value is a language id or
@@ -109,9 +107,7 @@ extension Settings {
       // ── Prose ────────────────────────────────────────────────────────────
       // Check spelling in prose files, comments and strings.
       "spell_check": true,
-      // Render Markdown inline while editing: headings, emphasis, links, images, task lists,
-      // tables and code blocks. Markup shows on the lines with a caret or selection. Images load
-      // from local files only.
+      // Render Markdown inline, showing markup only on lines with a caret or selection.
       "markdown_live_preview": true,
 
       // ── Terminal ─────────────────────────────────────────────────────────
@@ -121,7 +117,7 @@ extension Settings {
       "terminal_font_size": 12,
 
       // ── Limits ───────────────────────────────────────────────────────────
-      // Files larger than this (MB) open in large-file mode (reduced features).
+      // Files larger than this (MB) open without syntax highlighting or soft wrap.
       "large_file_threshold_mb": 50,
       // Disable syntax highlighting for files larger than this (MB).
       "syntax_max_file_mb": 20,
@@ -136,7 +132,7 @@ extension Settings {
       "lsp": {},
 
       // ── Misc ─────────────────────────────────────────────────────────────
-      // Show git added / modified / deleted marks in the gutter.
+      // Show Git added, modified and deleted marks in the gutter.
       "git_gutter": true,
       // How diff tabs show changes: "side_by_side" (old and new in two columns) or "unified"
       // (one column, removed lines above added ones).
@@ -151,7 +147,7 @@ extension Settings {
 
     /// Short template written when the user settings file does not exist yet.
     public static let userFileTemplate: String = #"""
-    // Fien settings. See "Default Settings" for every available key.
+    // Fien settings. See the default settings for every available key.
     // Comments and trailing commas are allowed.
     {
       // "font_size": 14,

@@ -148,12 +148,12 @@ extension WorkspaceWindowController {
                     return
                 }
             }
-            self.workspace.statusMessage = "No definition found for “\(word)”"
+            self.workspace.statusMessage = "No definition found for \(word)"
             NSSound.beep()
         }
     }
 
-    /// Goto Definition on a template name (`{% extends "base.html" %}`, `@include('nav')`,
+    /// Go to definition on a template name (`{% extends "base.html" %}`, `@include('nav')`,
     /// `render "form"`) opens that template. Returns false when the caret isn't on one or the
     /// name doesn't resolve to a file (so the LSP / symbol fallback runs).
     func openTemplateReference(in d: Document, at off: Int) -> Bool {
@@ -241,12 +241,12 @@ extension WorkspaceWindowController {
             // No server: Sublime-style fallback — select every occurrence for multi-cursor editing.
             e.setSelection(Selection(anchor: wr.lowerBound, head: wr.upperBound))
             e.selectAllOccurrences()
-            workspace.statusMessage = "No language server: selected all occurrences of “\(current)”"
+            workspace.statusMessage = "No language server: selected all occurrences of \(current)"
             return
         }
         let a = NSAlert()
-        a.messageText = "Rename Symbol"
-        a.informativeText = "New name for “\(current)”:"
+        a.messageText = "Rename symbol"
+        a.informativeText = "New name for \(current):"
         let field = NSTextField(string: current)
         field.frame = NSRect(x: 0, y: 0, width: 280, height: 24)
         a.accessoryView = field
@@ -259,9 +259,13 @@ extension WorkspaceWindowController {
         Task { [weak self] in
             guard let self else { return }
             do {
-                if try await !self.workspace.lsp.rename(d, at: off, to: newName) { self.workspace.statusMessage = "Rename failed" }
+                if try await self.workspace.lsp.rename(d, at: off, to: newName) {
+                    self.showStatus("Renamed \(current) to \(newName)")
+                } else {
+                    self.workspace.statusMessage = "Can’t rename \(current): the language server returned no edits"
+                }
             } catch {
-                self.app.alert("Rename failed", error.localizedDescription)
+                self.app.alert("Can’t rename \(current)", Self.reason(error))
             }
         }
     }
@@ -283,7 +287,7 @@ extension WorkspaceWindowController {
                     Task { await self.workspace.lsp.perform(a, for: d) }
                 }
             }
-            self.showPalette(.list(title: "Code Actions", items: items))
+            self.showPalette(.list(title: "Code actions", items: items))
         }
     }
 
@@ -291,7 +295,11 @@ extension WorkspaceWindowController {
         guard let d = workspace.activeDocument else { return }
         Task { [weak self] in
             guard let self else { return }
-            if !(await self.workspace.lsp.format(d)) { self.workspace.statusMessage = "No formatter available for \(d.language.name)" }
+            if await self.workspace.lsp.format(d) {
+                self.showStatus("Formatted")
+            } else {
+                self.workspace.statusMessage = "No formatter available for \(d.language.name)"
+            }
         }
     }
 

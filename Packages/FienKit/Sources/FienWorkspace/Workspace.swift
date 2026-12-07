@@ -100,7 +100,7 @@ public final class Workspace: Identifiable {
         return (storedLayout ?? .split(splitAxis, ids.map { .group($0) })).reconciled(with: ids, axis: splitAxis)
     }
     public let settingsStore: SettingsStore
-    /// Relative paths of project files, for Goto Anything.
+    /// Relative paths of project files, for Go to file.
     public private(set) var fileIndex: [WalkedFile] = []
     public private(set) var isIndexing = false
     public var revealRequest: RevealRequest?
@@ -718,7 +718,7 @@ public final class Workspace: Identifiable {
     }
 }
 
-/// Applies existence changes under one project folder to the Goto Anything index without
+/// Applies existence changes under one project folder to the Go to file index without
 /// re-walking the whole folder: removed paths (and everything below them) are dropped,
 /// created files are added, and created directories are walked on their own.
 struct FileIndexUpdater: Sendable {

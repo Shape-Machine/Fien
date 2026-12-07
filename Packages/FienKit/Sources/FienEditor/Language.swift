@@ -47,7 +47,7 @@ public struct Language: Sendable, Hashable, Identifiable {
     public static func == (a: Language, b: Language) -> Bool { a.id == b.id }
     public func hash(into h: inout Hasher) { h.combine(id) }
 
-    public static let plainText = Language(id: "plaintext", name: "Plain Text", extensions: ["txt", "text", "log"],
+    public static let plainText = Language(id: "plaintext", name: "Plain text", extensions: ["txt", "text", "log"],
                                            brackets: [("(", ")"), ("[", "]"), ("{", "}")],
                                            autoClosePairs: [("(", ")"), ("[", "]"), ("{", "}"), ("\"", "\"")],
                                            indentAfter: [], dedentStart: [], isProse: true)
@@ -107,7 +107,7 @@ public enum LanguageRegistry {
         Language(id: "ignore", name: "Ignore", fileNames: [".gitignore", ".dockerignore", ".npmignore", ".gitattributes"],
                  lineComment: "#", indentAfter: [], dedentStart: []),
         Language(id: "diff", name: "Diff", extensions: ["diff", "patch"], indentAfter: [], dedentStart: []),
-        Language(id: "git-commit", name: "Git Commit Message", fileNames: ["COMMIT_EDITMSG", "MERGE_MSG", "TAG_EDITMSG"],
+        Language(id: "git-commit", name: "Git commit message", fileNames: ["COMMIT_EDITMSG", "MERGE_MSG", "TAG_EDITMSG"],
                  lineComment: "#", indentAfter: [], dedentStart: [], isProse: true),
         // Templating languages.
         Language(id: "django-html", name: "Django HTML", extensions: ["djhtml", "django", "dtl"], blockComment: ("{#", "#}"),
@@ -134,10 +134,10 @@ public enum LanguageRegistry {
         Language(id: "handlebars", name: "Handlebars", extensions: ["hbs", "handlebars", "mustache"], blockComment: ("{{!--", "--}}"),
                  autoClosePairs: htmlPairs, grammar: "glimmer", indentAfter: [">"], dedentStart: ["</", "{{/", "{{else"],
                  templateTags: [("{{", "}}")]),
-        Language(id: "go-template", name: "Go Template", extensions: ["tmpl", "gotmpl", "gohtml", "html.tmpl"], blockComment: ("{{/*", "*/}}"),
+        Language(id: "go-template", name: "Go template", extensions: ["tmpl", "gotmpl", "gohtml", "html.tmpl"], blockComment: ("{{/*", "*/}}"),
                  autoClosePairs: htmlPairs, grammar: "gotmpl", indentAfter: [">"], dedentStart: ["</", "{{ end", "{{- end", "{{ else", "{{- else"],
                  templateTags: [("{{ ", " }}")]),
-        Language(id: "helm", name: "Helm Template", extensions: ["yaml.tmpl", "yml.tmpl", "yaml.gotmpl"], lineComment: "#", blockComment: ("{{/*", "*/}}"),
+        Language(id: "helm", name: "Helm template", extensions: ["yaml.tmpl", "yml.tmpl", "yaml.gotmpl"], lineComment: "#", blockComment: ("{{/*", "*/}}"),
                  grammar: "gotmpl_yaml", indentAfter: [":"], dedentStart: ["{{ end", "{{- end", "{{ else", "{{- else"],
                  templateTags: [("{{ ", " }}")]),
         Language.plainText,

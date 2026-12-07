@@ -131,13 +131,13 @@ public struct OpenVSXClient: Sendable {
             if let sha256URL, let expected = try await expectedSHA256(sha256URL) {
                 let actual = try Self.sha256(ofFile: staged)
                 guard actual == expected else {
-                    throw StoreError.badResponse("The download of \(destination.lastPathComponent) is corrupt (checksum mismatch).")
+                    throw StoreError.badResponse("the download of \(destination.lastPathComponent) is corrupt (checksum mismatch)")
                 }
             }
             do {
                 _ = try ThemeExtension.open(vsix: staged)
             } catch {
-                throw StoreError.badResponse("The download of \(destination.lastPathComponent) isn't a valid extension package: \(error)")
+                throw StoreError.badResponse("the download of \(destination.lastPathComponent) isn’t a valid extension package: \(error)")
             }
             guard rename(staged.path, destination.path) == 0 else {
                 throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: destination.path])
@@ -157,7 +157,7 @@ public struct OpenVSXClient: Sendable {
         if let h = response as? HTTPURLResponse, h.statusCode == 404 { return nil }
         try Self.check(response)
         guard let digest = Self.parseSHA256(String(decoding: data, as: UTF8.self)) else {
-            throw StoreError.badResponse("Open VSX returned an unreadable checksum")
+            throw StoreError.badResponse("the server returned an unreadable checksum")
         }
         return digest
     }
@@ -193,7 +193,7 @@ public struct OpenVSXClient: Sendable {
 
     private static func check(_ response: URLResponse) throws {
         if let h = response as? HTTPURLResponse, !(200..<300).contains(h.statusCode) {
-            throw StoreError.badResponse("Open VSX returned HTTP \(h.statusCode)")
+            throw StoreError.badResponse("the server returned HTTP \(h.statusCode)")
         }
     }
 
@@ -221,14 +221,17 @@ public struct OpenVSXClient: Sendable {
     }
 }
 
-public enum StoreError: Error, CustomStringConvertible, Sendable {
+/// An Open VSX failure. The text is the reason part of an error message
+/// (`Can't install Dracula: <reason>.`): lowercase start, no trailing period.
+public enum StoreError: Error, CustomStringConvertible, Sendable, LocalizedError {
     case badResponse(String)
     case notAThemePackage
 
     public var description: String {
         switch self {
         case .badResponse(let m): m
-        case .notAThemePackage: "This extension has no color themes."
+        case .notAThemePackage: "the extension has no color themes"
         }
     }
+    public var errorDescription: String? { description }
 }

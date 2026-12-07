@@ -94,15 +94,15 @@ struct LanguageServersPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PaneHeader(title: "Language Servers", subtitle: "Install or point Fien at language servers.") {
-                Button("Restart Language Servers", systemImage: "arrow.clockwise") { model.onRestartServers() }
+            PaneHeader(title: "Language servers", subtitle: "Install language servers or set their paths.") {
+                Button("Restart language servers", systemImage: "arrow.clockwise") { model.onRestartServers() }
                     .buttonStyle(.glassProminent)
             }
             Form {
                 if !state.loaded {
                     HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }
                 } else if state.entries.isEmpty {
-                    Text("No language servers are registered.").foregroundStyle(.secondary)
+                    Text("No language servers").foregroundStyle(.secondary)
                 }
                 ForEach(state.entries) { entry in
                     Section {
@@ -110,7 +110,7 @@ struct LanguageServersPane: View {
                     }
                 }
                 Section {
-                    Text("A custom path overrides discovery for that server. Disabled servers are not started. Restart language servers to apply changes to running servers.")
+                    Text("A custom path overrides discovery. Restart language servers to apply changes.")
                         .font(.ui(.caption))
                         .foregroundStyle(.secondary)
                 }
@@ -241,7 +241,7 @@ struct ServerRow: View {
     private func progressRow(_ text: String) -> some View {
         HStack(spacing: 6) {
             ProgressView().controlSize(.small)
-            Text("Installing… \(text)")
+            Text("Installing: \(text)")
                 .font(.ui(.callout))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)

@@ -231,7 +231,7 @@ public final class ThemeLibrary: @unchecked Sendable {
                 firstError = firstError ?? error
             }
         }
-        guard !loaded.isEmpty else { throw firstError ?? ThemeError.invalidFormat("no theme could be loaded") }
+        guard !loaded.isEmpty else { throw firstError ?? ThemeError.invalidFormat("no theme can be loaded") }
         let fm = FileManager.default
         let dir = try safePackageDirectory(ext.id)
         let staging = userThemesDirectory.appendingPathComponent(".install-\(UUID().uuidString)", isDirectory: true)

@@ -35,13 +35,9 @@ struct SidebarView: View {
     static func modePicker(_ controller: WorkspaceWindowController) -> some View {
         let changed = controller.gitFolders.reduce(0) { $0 + $1.git.changedCount }
         let mode = Binding(get: { controller.ui.sidebarMode }, set: { controller.ui.sidebarMode = $0 })
-        return Picker("Sidebar", selection: mode) {
-            Text("Files").tag(SidebarMode.files)
-            Text(changed > 0 ? "Changes \(changed)" : "Changes").tag(SidebarMode.changes)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
+        // Drawn in SwiftUI rather than as a segmented `Picker`: AppKit's segmented control
+        // ignores SwiftUI fonts, and this switch must follow the interface font.
+        return SidebarModeSwitch(mode: mode, changesTitle: changed > 0 ? "Changes \(changed)" : "Changes")
         .help("Files (⌘K ⌘B) / Changes (⌃⇧G)")
     }
 
@@ -162,8 +158,8 @@ struct SidebarView: View {
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "folder").font(.system(size: 30, weight: .light)).foregroundStyle(.secondary)
-                    Text("No Folder Open").foregroundStyle(.secondary)
-                    Button("Open Folder…") { controller.app.commands.run("open_folder", window: controller) }
+                    Text("No folder open. Open one (⌘O)").foregroundStyle(.secondary)
+                    Button("Open folder…") { controller.app.commands.run("open_folder", window: controller) }
                         .buttonStyle(.glass)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -200,22 +196,22 @@ struct SidebarView: View {
         })
         .help(folder.url.path)
         .contextMenu {
-            Button("Add Folder to Project…") { controller.app.commands.run("add_folder", window: controller) }
-            Button("Remove Folder from Project") {
+            Button("Add folder to project…") { controller.app.commands.run("add_folder", window: controller) }
+            Button("Close folder") {
                 ws.removeFolder(folder)
                 controller.updateTitle()
             }
             Divider()
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder.url]) }
-            Button("Find in Folder…") {
+            Button("Find in folder…") {
                 controller.projectSearch.includeGlobs = ""
                 controller.showProjectSearch()
             }
-            Button("Collapse All") { folder.tree.collapseAll() }
+            Button("Collapse all") { folder.tree.collapseAll() }
             if collapsible {
                 Divider()
-                Button("Collapse All Project Folders") { for f in ws.folders { ws.setFolder(f, collapsed: true) } }
-                Button("Expand All Project Folders") { for f in ws.folders { ws.setFolder(f, collapsed: false) } }
+                Button("Collapse all folders") { for f in ws.folders { ws.setFolder(f, collapsed: true) } }
+                Button("Expand all folders") { for f in ws.folders { ws.setFolder(f, collapsed: false) } }
             }
         }
         .accessibilityAddTraits(collapsible ? .isButton : [])
@@ -267,41 +263,43 @@ struct SidebarView: View {
             // A renamed folder moves every open file under it: retarget them in all windows.
             for w in controller.app.windows { w.documentsMoved(from: old, to: dest) }
             controller.app.scheduleSessionSave()
-        } catch { controller.app.alert("Couldn’t rename", error.localizedDescription) }
+        } catch { controller.app.alert("Can’t rename \(node.name)", WorkspaceWindowController.reason(error)) }
     }
 
     @ViewBuilder
     private func menu(for node: FileNode, tree: FileTree) -> some View {
         let dir = node.isDirectory ? node : (node.parent ?? tree.root)
-        Button("New File…") { prompt("New File", "File name:") { name in
+        Button("New file…") { prompt("New file", "File name:") { name in
             do { let u = try tree.createFile(named: name, in: dir); tree.expand(dir); controller.openFile(u) }
-            catch { controller.app.alert("Couldn’t create file", error.localizedDescription) }
+            catch { controller.app.alert("Can’t create \(name)", WorkspaceWindowController.reason(error)) }
         } }
-        Button("New Folder…") { prompt("New Folder", "Folder name:") { name in
+        Button("New folder…") { prompt("New folder", "Folder name:") { name in
             do { _ = try tree.createFolder(named: name, in: dir); tree.expand(dir) }
-            catch { controller.app.alert("Couldn’t create folder", error.localizedDescription) }
+            catch { controller.app.alert("Can’t create \(name)", WorkspaceWindowController.reason(error)) }
         } }
         Divider()
         Button("Rename…") { renaming = node.url; renameText = node.name }
         Button("Move to Trash") {
-            do { try tree.trash(node) } catch { controller.app.alert("Couldn’t move to Trash", error.localizedDescription) }
+            do { try tree.trash(node) } catch { controller.app.alert("Can’t move \(node.name) to Trash", WorkspaceWindowController.reason(error)) }
         }
         Divider()
         Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
-        Button("Copy Path") {
+        Button("Copy path") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(node.url.path, forType: .string)
+            controller.showStatus("Path copied")
         }
-        Button("Copy Relative Path") {
+        Button("Copy relative path") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(node.relativePath, forType: .string)
+            controller.showStatus("Path copied")
         }
         Divider()
-        Button("Find in Folder…") {
+        Button("Find in folder…") {
             controller.projectSearch.includeGlobs = node.isDirectory ? node.relativePath + "/**" : node.relativePath
             controller.showProjectSearch()
         }
-        Button("Open in Terminal") {
+        Button("Open in terminal") {
             controller.newTerminal(in: node.isDirectory ? node.url : node.url.deletingLastPathComponent())
         }
     }
@@ -452,7 +450,7 @@ struct FloatingStatus: View {
                         item({ controller.showBranchPicker() }) {
                             Label(branch, systemImage: "arrow.triangle.branch")
                         }
-                        .help("Switch Branch…")
+                        .help("Switch branch…")
                     }
                     if let d = doc, let status = ws.lsp.statusByLanguage[d.language.id] {
                         item({ controller.app.showPreferences(tab: .languageServers) }) {
@@ -469,7 +467,7 @@ struct FloatingStatus: View {
                         if sel.count > 1 {
                             Text("\(sel.count) selections")
                         } else if !sel.primary.isEmpty {
-                            Text("\(line + 1):\(col) (\(sel.primary.range.count) sel)")
+                            Text("\(line + 1):\(col) (\(sel.primary.range.count) selected)")
                         } else {
                             Text("\(line + 1):\(col)")
                         }
@@ -486,7 +484,7 @@ struct FloatingStatus: View {
                         item({ controller.showPalette(.lineEndings) }) { Text(d.lineEnding.displayName) }
                     }
                     item({ controller.showPalette(.languages) }) { Text(d.language.name) }
-                    if d.isMapped { Text("Large File").foregroundStyle(.orange) }
+                    if d.isMapped { Text("Large file").foregroundStyle(.orange) }
                 }
             }
             .font(.ui(11).monospacedDigit())
@@ -520,3 +518,37 @@ struct FloatingStatus: View {
 }
 
 import FienEditor
+
+
+/// A compact two-segment switch (Files / Changes) in the interface font.
+struct SidebarModeSwitch: View {
+    @Binding var mode: SidebarMode
+    let changesTitle: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            segment("Files", .files)
+            segment(changesTitle, .changes)
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sidebar")
+    }
+
+    private func segment(_ title: String, _ value: SidebarMode) -> some View {
+        let selected = mode == value
+        return Button { mode = value } label: {
+            Text(title)
+                .font(.ui(.callout, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 4).fill(selected ? Color.accentColor : Color.clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}

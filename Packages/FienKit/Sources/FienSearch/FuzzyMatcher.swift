@@ -15,7 +15,7 @@ public struct FuzzyMatch: Sendable, Hashable {
     }
 }
 
-/// Sublime-style fuzzy matching for "Goto Anything" and the command palette.
+/// Sublime-style fuzzy matching for Go to file and the command palette.
 ///
 /// The query is matched case-insensitively as a subsequence of the candidate; whitespace in the
 /// query is ignored. Among all alignments the best one is chosen by dynamic programming

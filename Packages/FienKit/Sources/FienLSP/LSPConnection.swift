@@ -1,8 +1,9 @@
 import Foundation
 import Synchronization
 
-/// Errors surfaced by the LSP transport and client.
-public enum LSPError: Error, Sendable, Equatable, CustomStringConvertible {
+/// Errors surfaced by the LSP transport and client. The text is the reason part of an error
+/// message (`Can't rename foo: <reason>.`): lowercase start, no trailing period.
+public enum LSPError: Error, Sendable, Equatable, CustomStringConvertible, LocalizedError {
     /// The server answered with a JSON-RPC error.
     case responseError(code: Int, message: String)
     /// The process exited (status) before answering.
@@ -15,15 +16,16 @@ public enum LSPError: Error, Sendable, Equatable, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case .responseError(let code, let message): "Server error \(code): \(message)"
-        case .serverExited(let s): "Language server exited (status \(s))"
-        case .notRunning: "Language server is not running"
-        case .launchFailed(let m): "Failed to launch language server: \(m)"
-        case .timeout(let m): "Request \(m) timed out"
-        case .decodingFailed(let m, let d): "Could not decode response to \(m): \(d)"
-        case .cancelled: "Request cancelled"
+        case .responseError(let code, let message): "the language server returned error \(code): \(message)"
+        case .serverExited(let s): "the language server exited with status \(s)"
+        case .notRunning: "the language server isn’t running"
+        case .launchFailed(let m): "the language server can’t start: \(m)"
+        case .timeout(let m): "the \(m) request timed out"
+        case .decodingFailed(let m, let d): "can’t read the response to \(m): \(d)"
+        case .cancelled: "the request was cancelled"
         }
     }
+    public var errorDescription: String? { description }
 
     /// JSON-RPC error codes.
     public static let methodNotFound = -32601

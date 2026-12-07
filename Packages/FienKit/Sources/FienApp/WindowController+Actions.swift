@@ -19,7 +19,7 @@ extension WorkspaceWindowController {
                 return existing
             }
             guard createIfMissing else {
-                app.alert("Can’t open “\(url.lastPathComponent)”", "The file doesn’t exist.")
+                app.alert("Can’t open \(url.lastPathComponent)", "The file doesn’t exist.")
                 return nil
             }
             let loaded = LoadedText(buffer: TextBuffer(), encoding: .utf8, lineEnding: .lf, isMapped: false, fileSize: 0, looksBinary: false)
@@ -31,14 +31,14 @@ extension WorkspaceWindowController {
         }
         do {
             let doc = try workspace.open(url, line: line, column: column)
-            if doc.looksBinary { workspace.statusMessage = "“\(doc.displayName)” looks like a binary file." }
-            if doc.isMapped { workspace.statusMessage = "Large file mode: syntax highlighting and language features are off." }
+            if doc.looksBinary { workspace.statusMessage = "\(doc.displayName) looks like a binary file" }
+            if doc.isMapped { workspace.statusMessage = "Large file mode: syntax highlighting and language features off" }
             activeEditorChanged()
             if line != nil { revealCaret(of: doc) }
             focusEditor()
             return doc
         } catch {
-            app.alert("Can’t open “\(url.lastPathComponent)”", error.localizedDescription)
+            app.alert("Can’t open \(url.lastPathComponent)", Self.reason(error))
             return nil
         }
     }
@@ -125,25 +125,52 @@ extension WorkspaceWindowController {
         select(target.2..<target.2, in: doc)
     }
 
+    // MARK: Status
+
+    /// Shows a brief one-line status (a past-tense fragment confirming a user action). It clears
+    /// itself after a few seconds unless another message has replaced it.
+    func showStatus(_ message: String) {
+        workspace.statusMessage = message
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard let self, self.workspace.statusMessage == message else { return }
+            self.workspace.statusMessage = nil
+        }
+    }
+
+    /// The reason part of an error alert (`Can't save x: <reason>`), as one sentence.
+    nonisolated static func reason(_ error: Error) -> String {
+        let s = error.localizedDescription
+        guard let first = s.first else { return s }
+        let capped = first.uppercased() + s.dropFirst()
+        return capped.hasSuffix(".") ? capped : capped + "."
+    }
+
     // MARK: Saving
 
-    func save(_ doc: Document?) {
-        guard let doc else { return }
-        guard doc.url != nil else { saveAs(doc); return }
+    /// Saves `doc` (Save as for untitled ones). `announce` shows "Saved" in the status bar; callers
+    /// that save several documents announce once themselves. Returns true when the file was written.
+    @discardableResult
+    func save(_ doc: Document?, announce: Bool = true) -> Bool {
+        guard let doc else { return false }
+        guard doc.url != nil else { return saveAs(doc) }
         if doc.diskChangedExternally() {
             let a = NSAlert()
-            a.messageText = "“\(doc.displayName)” was modified by another application."
-            a.informativeText = "Saving will overwrite those changes."
-            a.addButton(withTitle: "Save Anyway")
+            a.messageText = "Overwrite \(doc.displayName)?"
+            a.informativeText = "Another app changed it on disk. Saving replaces those changes."
+            a.addButton(withTitle: "Overwrite")
             a.addButton(withTitle: "Cancel")
-            guard a.runModal() == .alertFirstButtonReturn else { return }
+            guard a.runModal() == .alertFirstButtonReturn else { return false }
         }
         do {
             try workspace.save(doc)
             updateTitle()
             if findBar.isVisible { findBar.refresh() }
+            if announce { showStatus("Saved") }
+            return true
         } catch {
-            app.alert("Couldn’t save “\(doc.displayName)”", error.localizedDescription)
+            app.alert("Can’t save \(doc.displayName)", Self.reason(error))
+            return false
         }
     }
 
@@ -158,15 +185,18 @@ extension WorkspaceWindowController {
         do {
             try workspace.save(doc, to: u)
             updateTitle()
+            showStatus("Saved \(u.lastPathComponent)")
             return true
         } catch {
-            app.alert("Couldn’t save “\(u.lastPathComponent)”", error.localizedDescription)
+            app.alert("Can’t save \(u.lastPathComponent)", Self.reason(error))
             return false
         }
     }
 
     func saveAll() {
-        for d in workspace.dirtyDocuments { save(d) }
+        let dirty = workspace.dirtyDocuments
+        let saved = dirty.filter { save($0, announce: false) }.count
+        if saved > 0 { showStatus(saved == 1 ? "Saved \(dirty.first { !$0.isDirty }?.displayName ?? "1 file")" : "Saved \(saved) files") }
     }
 
     // MARK: Closing
@@ -178,11 +208,11 @@ extension WorkspaceWindowController {
         if !elsewhere, let t = terminalSessions[doc.id], !Self.confirmTerminateRunningJobs([t]) { return false }
         if doc.isDirty && !elsewhere {
             let a = NSAlert()
-            a.messageText = "Do you want to save the changes you made to “\(doc.displayName)”?"
-            a.informativeText = "Your changes will be lost if you don’t save them."
+            a.messageText = "Save changes to \(doc.displayName)?"
+            a.informativeText = "Unsaved changes are lost if you don’t save."
             a.addButton(withTitle: "Save")
             a.addButton(withTitle: "Cancel")
-            a.addButton(withTitle: "Don’t Save")
+            a.addButton(withTitle: "Don’t save")
             switch a.runModal() {
             case .alertFirstButtonReturn:
                 save(doc)
@@ -211,7 +241,7 @@ extension WorkspaceWindowController {
         let a = NSAlert()
         a.messageText = "Terminate running process?"
         a.informativeText = busy.count == 1
-            ? "Closing will terminate the process running in the terminal “\(busy[0].title)”."
+            ? "Closing stops the process running in \(busy[0].title)."
             : "Closing will terminate the processes running in \(busy.count) terminals."
         a.alertStyle = .warning
         a.addButton(withTitle: "Terminate")
@@ -225,10 +255,10 @@ extension WorkspaceWindowController {
         if docs.count == 1 {
             let d = docs[0]
             let a = NSAlert()
-            a.messageText = "Do you want to save the changes you made to “\(d.displayName)”?"
+            a.messageText = "Save changes to \(d.displayName)?"
             a.addButton(withTitle: "Save")
             a.addButton(withTitle: "Cancel")
-            a.addButton(withTitle: "Don’t Save")
+            a.addButton(withTitle: "Don’t save")
             switch a.runModal() {
             case .alertFirstButtonReturn: save(d); return !d.isDirty
             case .alertSecondButtonReturn: return false
@@ -236,11 +266,11 @@ extension WorkspaceWindowController {
             }
         }
         let a = NSAlert()
-        a.messageText = "You have \(docs.count) documents with unsaved changes."
+        a.messageText = "Save changes to \(docs.count) documents?"
         a.informativeText = docs.map(\.displayName).prefix(8).joined(separator: ", ")
-        a.addButton(withTitle: "Save All")
+        a.addButton(withTitle: "Save all")
         a.addButton(withTitle: "Cancel")
-        a.addButton(withTitle: "Discard Changes")
+        a.addButton(withTitle: "Discard changes")
         switch a.runModal() {
         case .alertFirstButtonReturn:
             for d in docs { save(d) }
@@ -475,37 +505,37 @@ extension WorkspaceWindowController {
                 i.handler = { [weak v] in v?.editor.transact([FienEditor.TextEdit(range: err, string: g)]) }
                 m.addItem(i)
             }
-            if guesses.isEmpty { m.addItem(withTitle: "No Guesses Found", action: nil, keyEquivalent: "") }
-            let learn = SpellMenuItem(title: "Learn Spelling", action: #selector(SpellMenuItem.apply(_:)), keyEquivalent: "")
+            if guesses.isEmpty { m.addItem(withTitle: "No guesses found", action: nil, keyEquivalent: "") }
+            let learn = SpellMenuItem(title: "Learn spelling", action: #selector(SpellMenuItem.apply(_:)), keyEquivalent: "")
             learn.target = learn
             learn.handler = { [weak self] in self?.spell.learn(word); if let d = self?.document(of: v) { self?.spell.invalidate(d.id) } }
             m.addItem(learn)
             m.addItem(.separator())
         }
         if let d = document(of: v), workspace.lsp.hasServer(d) {
-            item("Go to Definition", "goto_definition")
-            item("Find References", "find_references")
-            item("Rename Symbol…", "rename_symbol")
-            item("Code Actions…", "code_actions")
-            item("Format Document", "format_document")
+            item("Go to definition", "goto_definition")
+            item("Find references", "find_references")
+            item("Rename symbol…", "rename_symbol")
+            item("Code actions…", "code_actions")
+            item("Format document", "format_document")
             m.addItem(.separator())
         } else {
-            item("Go to Definition", "goto_definition")
+            item("Go to definition", "goto_definition")
             m.addItem(.separator())
         }
         m.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         m.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         m.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         m.addItem(.separator())
-        item("Toggle Comment", "toggle_comment")
+        item("Toggle comment", "toggle_comment")
         item("Fold", "fold")
-        item("Unfold All", "unfold_all")
+        item("Unfold all", "unfold_all")
         m.addItem(.separator())
-        item("Split Right", "split_right")
-        item("Split Down", "split_down")
+        item("Split right", "split_right")
+        item("Split down", "split_down")
         m.addItem(.separator())
-        item("Reveal in Side Bar", "reveal_in_side_bar")
-        item("Copy File Path", "copy_path")
+        item("Reveal in sidebar", "reveal_in_side_bar")
+        item("Copy file path", "copy_path")
         return m
     }
 }

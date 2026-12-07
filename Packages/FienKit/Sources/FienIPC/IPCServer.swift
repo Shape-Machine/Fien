@@ -58,14 +58,14 @@ public final class IPCServer: @unchecked Sendable {
             if rc != 0 {
                 let e = errno
                 Darwin.close(fd)
-                throw IPCError.system("bind", errno: e)
+                throw IPCError.system("bind the socket", errno: e)
             }
             chmod(path, 0o600)
             if Darwin.listen(fd, 64) != 0 {
                 let e = errno
                 Darwin.close(fd)
                 unlink(path)
-                throw IPCError.system("listen", errno: e)
+                throw IPCError.system("listen on the socket", errno: e)
             }
             _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
 

@@ -33,7 +33,7 @@ public final class FileNode: Identifiable, Hashable {
     public nonisolated func hash(into h: inout Hasher) { h.combine(id) }
 }
 
-/// What a batch of FSEvents means for the sidebar, the Goto Anything index, git and open documents.
+/// What a batch of FSEvents means for the sidebar, the Go to file index, Git and open documents.
 /// Produced off the main thread by `FileEventClassifier`.
 public struct FileEventChanges: Sendable, Equatable {
     /// Events were dropped / coalesced by the kernel: rescan everything.
@@ -217,7 +217,7 @@ public final class FileTree {
         sink.classifier.withLock { $0.treeExcludes = ex }
     }
 
-    /// Patterns that keep paths out of the Goto Anything index; events below them don't
+    /// Patterns that keep paths out of the Go to file index; events below them don't
     /// produce index changes.
     public func setIndexFilter(excludePatterns: [String], respectGitignore: Bool) {
         let globs = excludePatterns.compactMap { GlobPattern($0) }

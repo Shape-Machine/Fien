@@ -124,7 +124,7 @@ public final class ThemeStore {
                     canLoadMore = nextOffset < total && !page.entries.isEmpty
                 } catch {
                     guard gen == searchGeneration else { return }
-                    searchError = Self.describe(error)
+                    searchError = Self.isOffline(error) ? Self.describe(error) : "Can’t search Open VSX: \(Self.describe(error))."
                     return
                 }
                 pages += 1
@@ -196,7 +196,7 @@ public final class ThemeStore {
             previewTasks[e.id] = nil
             return t
         } catch {
-            previewErrors[e.id] = Self.describe(error)
+            previewErrors[e.id] = Self.isOffline(error) ? Self.describe(error) : "Can’t load the preview: \(Self.describe(error))."
             previewFailedAt[e.id] = Date()
             previewTasks[e.id] = nil
             return nil
@@ -285,26 +285,37 @@ public final class ThemeStore {
     /// `..`) and the result is checked to stay directly inside the cache directory.
     nonisolated static func cacheFile(for e: CatalogEntry, in cacheDirectory: URL) throws -> URL {
         guard OpenVSXClient.isSafe(namespace: e.namespace, name: e.name, version: e.version) else {
-            throw StoreError.badResponse("Open VSX returned an invalid extension id")
+            throw StoreError.badResponse("the server returned an invalid extension id")
         }
         let dir = cacheDirectory.standardizedFileURL
         let file = dir.appendingPathComponent("\(e.namespace).\(e.name)-\(e.version).vsix", isDirectory: false)
             .standardizedFileURL
         guard file.deletingLastPathComponent().path == dir.path else {
-            throw StoreError.badResponse("Open VSX returned an invalid extension id")
+            throw StoreError.badResponse("the server returned an invalid extension id")
         }
         return file
     }
 
-    static func describe(_ error: any Error) -> String {
-        if let e = error as? URLError {
-            switch e.code {
-            case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .timedOut, .dnsLookupFailed:
-                return "Can’t reach Open VSX. Check your connection."
-            default: return e.localizedDescription
-            }
+    /// True for network errors that `describe` turns into a full sentence of its own.
+    static func isOffline(_ error: any Error) -> Bool {
+        guard let e = error as? URLError else { return false }
+        switch e.code {
+        case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .timedOut, .dnsLookupFailed:
+            return true
+        default: return false
         }
-        return String(describing: error)
+    }
+
+    /// The reason part of an error message (lowercase start, no trailing period), or a full
+    /// sentence for network errors (see `isOffline`).
+    static func describe(_ error: any Error) -> String {
+        if isOffline(error) { return "Can’t reach Open VSX. Check your connection." }
+        var s = error.localizedDescription
+        while s.hasSuffix(".") { s.removeLast() }
+        // Fien's own errors are already written as reasons; only system text needs lowercasing.
+        if error is StoreError || error is ThemeError { return s }
+        if let f = s.first, f.isUppercase, s.dropFirst().first?.isLowercase ?? true { s = f.lowercased() + s.dropFirst() }
+        return s
     }
 }
 

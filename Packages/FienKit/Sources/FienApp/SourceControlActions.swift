@@ -65,9 +65,9 @@ extension WorkspaceWindowController {
         let a = NSAlert()
         let untracked = changes.filter { $0.area == .untracked }
         if changes.count == 1, let c = changes.first {
-            a.messageText = c.area == .untracked ? "Delete “\(c.fileName)”?" : "Discard changes to “\(c.fileName)”?"
+            a.messageText = c.area == .untracked ? "Delete \(c.fileName)?" : "Discard changes to \(c.fileName)?"
             a.informativeText = c.area == .untracked
-                ? "The file isn’t tracked by git, so it will be deleted permanently."
+                ? "Git doesn’t track this file, so it’s deleted permanently. This can’t be undone."
                 : "Your changes to this file will be lost. This can’t be undone."
         } else {
             a.messageText = "Discard changes to \(changes.count) files?"
@@ -82,39 +82,63 @@ extension WorkspaceWindowController {
         guard a.runModal() == .alertFirstButtonReturn else { return }
         let tracked = changes.filter { $0.area == .unstaged }.map(\.path)
         let untrackedPaths = untracked.map(\.path)
-        Task { await git.perform { try await $0.discard(tracked: tracked, untracked: untrackedPaths) } }
+        let done: String
+        if changes.count == 1, let c = changes.first {
+            done = c.area == .untracked ? "Deleted \(c.fileName)" : "Discarded changes to \(c.fileName)"
+        } else {
+            done = "Discarded changes to \(changes.count) files"
+        }
+        Task { [weak self] in
+            if await git.perform(nil, { try await $0.discard(tracked: tracked, untracked: untrackedPaths) }) { self?.announce(done) }
+        }
+    }
+
+    /// "app.swift" for one change, "3 files" for several.
+    static func describe(_ changes: [GitChange]) -> String {
+        changes.count == 1 ? changes[0].fileName : "\(changes.count) files"
+    }
+
+    /// Shows a success status if the window is still open.
+    func announce(_ message: String) {
+        if isWindowOpen { showStatus(message) }
     }
 
     func stage(_ changes: [GitChange], in git: GitCoordinator) {
         let paths = changes.map(\.path)
         guard !paths.isEmpty else { return }
-        Task { await git.perform { try await $0.stage(paths) } }
+        let done = "Staged \(Self.describe(changes))"
+        Task { [weak self] in
+            if await git.perform(nil, { try await $0.stage(paths) }) { self?.announce(done) }
+        }
     }
 
     func unstage(_ changes: [GitChange], in git: GitCoordinator) {
         // A staged rename unstages both of its paths.
         let paths = changes.flatMap { [$0.path] + ($0.originalPath.map { [$0] } ?? []) }
         guard !paths.isEmpty else { return }
-        Task { await git.perform { try await $0.unstage(paths) } }
+        let done = "Unstaged \(Self.describe(changes))"
+        Task { [weak self] in
+            if await git.perform(nil, { try await $0.unstage(paths) }) { self?.announce(done) }
+        }
     }
 
     // MARK: Branches
 
     func showBranchPicker(_ git: GitCoordinator? = nil) {
         guard let git = git ?? activeGit, let repo = git.repository else {
-            workspace.statusMessage = "No git repository"
+            workspace.statusMessage = "No Git repository"
             return
         }
         Task { [weak self] in
             let branches: [GitBranch]
             do { branches = try await repo.branches() } catch {
                 guard let self, self.isWindowOpen else { return }
-                self.app.alert("Couldn’t list branches", error.localizedDescription)
+                self.app.alert("Can’t list branches", Self.reason(error))
                 return
             }
             guard let self, self.isWindowOpen else { return }
             let current = branches.first { $0.isCurrent }?.name ?? git.branch ?? "detached HEAD"
-            var items = [PaletteItem(title: "Create Branch…", subtitle: "from \(current)") { [weak self] in
+            var items = [PaletteItem(title: "Create branch…", subtitle: "from \(current)") { [weak self] in
                 self?.promptCreateBranch(git)
             }]
             let locals = Set(branches.filter { !$0.isRemote }.map(\.name))
@@ -136,27 +160,31 @@ extension WorkspaceWindowController {
     /// Switches branches; when local changes are in the way, offers to stash them first.
     func switchBranch(_ b: GitBranch, in git: GitCoordinator) {
         Task { [weak self] in
-            if await git.perform("Switching…", { try await $0.switchTo(b) }) { return }
+            if await git.perform("Switching…", { try await $0.switchTo(b) }) {
+                self?.announce("Switched to \(b.localName)")
+                return
+            }
             guard let self, self.isWindowOpen else { return }
             guard let msg = git.lastError, GitCommandError(msg).blocksCheckout else { return }
             let a = NSAlert()
-            a.messageText = "Your local changes would be overwritten by switching to “\(b.localName)”."
-            a.informativeText = "Stash them first? They are saved in git’s stash, and you can bring them back with “git stash pop”."
-            a.addButton(withTitle: "Stash and Switch")
+            a.messageText = "Stash changes and switch to \(b.localName)?"
+            a.informativeText = "Switching would overwrite local changes. Stashed changes come back with git stash pop."
+            a.addButton(withTitle: "Stash and switch")
             a.addButton(withTitle: "Cancel")
             guard a.runModal() == .alertFirstButtonReturn else { return }
             let from = git.branch ?? "detached HEAD"
-            await git.perform("Switching…") { repo in
+            let switched = await git.perform("Switching…") { repo in
                 try await repo.stash(message: "Fien: changes on \(from) before switching to \(b.localName)")
                 try await repo.switchTo(b)
             }
+            if switched { self.announce("Stashed changes and switched to \(b.localName)") }
         }
     }
 
     func promptCreateBranch(_ git: GitCoordinator? = nil) {
         guard let git = git ?? activeGit, let repo = git.repository else { return }
         let a = NSAlert()
-        a.messageText = "Create Branch"
+        a.messageText = "Create branch"
         a.informativeText = "Creates a branch from \(git.branch ?? "the current commit") and switches to it."
         let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         f.placeholderString = "Branch name"
@@ -170,10 +198,10 @@ extension WorkspaceWindowController {
         Task { [weak self] in
             guard await repo.isValidBranchName(name) else {
                 guard let self, self.isWindowOpen else { return }
-                self.app.alert("“\(name)” isn’t a valid branch name", "Branch names can’t contain spaces, “..”, “~”, “^”, “:” or end with “.lock”.")
+                self.app.alert("Can’t create branch \(name)", "The name isn’t valid. Branch names can’t contain spaces, “..”, “~”, “^” or “:”, or end with “.lock”.")
                 return
             }
-            await git.perform { try await $0.createBranch(name) }
+            if await git.perform(nil, { try await $0.createBranch(name) }) { self?.announce("Created branch \(name)") }
         }
     }
 
@@ -182,7 +210,7 @@ extension WorkspaceWindowController {
     enum SyncAction { case fetch, pull, push }
 
     func sync(_ action: SyncAction, _ git: GitCoordinator? = nil) {
-        guard let git = git ?? activeGit else { workspace.statusMessage = "No git repository"; return }
+        guard let git = git ?? activeGit else { workspace.statusMessage = "No Git repository"; return }
         Task { [weak self] in
             let ok: Bool
             switch action {
@@ -190,9 +218,8 @@ extension WorkspaceWindowController {
             case .pull: ok = await git.perform("Pulling…") { try await $0.pull() }
             case .push: ok = await git.perform("Pushing…") { try await $0.push() }
             }
-            if ok, let self, self.isWindowOpen {
-                self.workspace.statusMessage = switch action { case .fetch: "Fetched"; case .pull: "Pulled"; case .push: "Pushed" }
-            }
+            let done = switch action { case .fetch: "Fetched"; case .pull: "Pulled"; case .push: "Pushed" }
+            if ok { self?.announce(done) }
         }
     }
 
@@ -206,13 +233,13 @@ extension WorkspaceWindowController {
             let repo: GitRepository?
             if let known, known.relativePath(for: url) != nil { repo = known } else { repo = await GitRepository.discover(at: url.deletingLastPathComponent()) }
             guard let repo, let rel = repo.relativePath(for: url) else {
-                if let self, self.isWindowOpen { self.workspace.statusMessage = "Not in a git repository" }
+                if let self, self.isWindowOpen { self.workspace.statusMessage = "Not in a Git repository" }
                 return
             }
             let commits: [GitFileCommit]
             do { commits = try await repo.history(of: rel) } catch {
                 guard let self, self.isWindowOpen else { return }
-                self.app.alert("Couldn’t read the file’s history", error.localizedDescription)
+                self.app.alert("Can’t read the history of \(url.lastPathComponent)", Self.reason(error))
                 return
             }
             guard let self, self.isWindowOpen else { return }

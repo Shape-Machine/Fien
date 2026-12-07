@@ -32,13 +32,13 @@ public struct ProjectSearchView: View {
         .onChange(of: model.isRegex) { rerunIfNeeded() }
         .onChange(of: model.caseSensitive) { rerunIfNeeded() }
         .onChange(of: model.wholeWord) { rerunIfNeeded() }
-        .alert("Replace All?", isPresented: $confirmReplace) {
-            Button("Replace", role: .destructive) { performReplace() }
+        .alert(model.replaceConfirmationTitle, isPresented: $confirmReplace) {
+            Button("Replace all", role: .destructive) { performReplace() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(model.replaceConfirmationMessage)
         }
-        .alert("Replace Failed", isPresented: Binding(get: { replaceError != nil }, set: { if !$0 { replaceError = nil } })) {
+        .alert("Can’t replace", isPresented: Binding(get: { replaceError != nil }, set: { if !$0 { replaceError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(replaceError ?? "")
@@ -60,7 +60,7 @@ public struct ProjectSearchView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .help(showReplace ? "Hide Replace" : "Show Replace")
+                .help(showReplace ? "Hide replace" : "Show replace")
 
                 FieldBox(isError: model.errorText != nil) {
                     TextField("Search", text: $model.query)
@@ -72,9 +72,9 @@ public struct ProjectSearchView: View {
                             if model.isSearching { model.cancel(); return .handled }
                             return .ignored
                         }
-                    OptionToggle(".*", help: "Regular Expression", isOn: $model.isRegex)
-                    OptionToggle("Aa", help: "Match Case", isOn: $model.caseSensitive)
-                    OptionToggle("\\b", help: "Whole Word", isOn: $model.wholeWord)
+                    OptionToggle(".*", help: "Regular expression", isOn: $model.isRegex)
+                    OptionToggle("Aa", help: "Match case", isOn: $model.caseSensitive)
+                    OptionToggle("\\b", help: "Whole word", isOn: $model.wholeWord)
                 }
                 Button {
                     showFilters.toggle()
@@ -86,7 +86,7 @@ public struct ProjectSearchView: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(showFilters || hasFilters ? Color.accentColor : Color.secondary)
-                .help("Files to Include / Exclude")
+                .help("Files to include or exclude")
             }
 
             if showReplace {
@@ -107,7 +107,7 @@ public struct ProjectSearchView: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(!model.canReplaceAll || replacing)
-                    .help("Replace All")
+                    .help("Replace all")
                 }
             }
 
@@ -130,7 +130,7 @@ public struct ProjectSearchView: View {
                     .truncationMode(.tail)
                 Spacer(minLength: 0)
                 if !model.results.isEmpty {
-                    Button(allCollapsed ? "Expand All" : "Collapse All") {
+                    Button(allCollapsed ? "Expand all" : "Collapse all") {
                         if allCollapsed { collapsed.removeAll() } else { collapsed = Set(model.results.map(\.relativePath)) }
                     }
                     .buttonStyle(.link)
@@ -153,7 +153,7 @@ public struct ProjectSearchView: View {
                 .buttonStyle(.plain)
                 .help(failed ? model.lastReplaceFailureDetails : status)
                 .padding(.leading, 18)
-                .alert("Some files weren’t changed", isPresented: $showReplaceFailures) {
+                .alert("Can’t change some files", isPresented: $showReplaceFailures) {
                     Button("OK", role: .cancel) {}
                 } message: {
                     Text(model.lastReplaceFailureDetails)

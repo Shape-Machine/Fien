@@ -152,7 +152,7 @@ enum ProcessRunner {
         let rc = posix_spawn(&pid, executable.path, &actions, &attr, argv, envp)
         guard rc == 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(rc),
-                          userInfo: [NSLocalizedDescriptionKey: "Could not launch \(executable.path): \(String(cString: strerror(rc)))"])
+                          userInfo: [NSLocalizedDescriptionKey: "Can’t launch \(executable.path): \(String(cString: strerror(rc)).lowercased())"])
         }
         return pid
     }

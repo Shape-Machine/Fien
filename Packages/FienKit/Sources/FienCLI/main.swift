@@ -118,7 +118,7 @@ func deliver(_ request: FienIPC.OpenRequest, timeout: TimeInterval?) throws -> F
         return try IPCClient.send(request, timeout: timeout)
     } catch IPCError.unreachable {
         guard launchApp() else {
-            throw IPCError.malformed("could not launch Fien (bundle id \(FienIPC.appBundleIdentifier))")
+            fail("can’t launch Fien: bundle id \(FienIPC.appBundleIdentifier) not found")
         }
     }
     let deadline = Date().addingTimeInterval(10)
@@ -164,7 +164,7 @@ do {
     if response.ok {
         exit(0)
     } else {
-        fail(response.message ?? "Fien reported an error")
+        fail(response.message ?? "can’t open the files: Fien gave no reason")
     }
 } catch {
     fail(String(describing: error))

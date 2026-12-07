@@ -95,7 +95,7 @@ public final class LSPCoordinator {
             if let c = clients[sid] { return (sid, c) }
         }
         guard let resolved = await manager.resolve(languageId: lang) else {
-            statusByLanguage[lang] = "No server"
+            statusByLanguage[lang] = "No language server"
             return nil
         }
         let sid = resolved.definition.id
@@ -142,7 +142,7 @@ public final class LSPCoordinator {
             return nil
         }
         guard let c else {
-            statusByLanguage[lang] = "Failed"
+            statusByLanguage[lang] = "Can’t start \(resolved.definition.name)"
             return nil
         }
         if let existing = clients[sid] { return (sid, existing) }  // raced with another open

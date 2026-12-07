@@ -62,19 +62,19 @@ public enum ServerManagerError: Error, Sendable, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .unknownServer(let id): "Unknown language server “\(id)”."
+        case .unknownServer(let id): "Can’t find language server \(id)."
         case .manualInstallRequired(let hint): hint
-        case .missingTool(let tool, let hint): "\(tool) was not found. \(hint)"
+        case .missingTool(let tool, let hint): "Can’t install: \(tool) not found. \(hint)"
         case .alreadyInstalling(let id): "\(id) is already being installed."
         case .commandFailed(let cmd, let status, let output):
-            "\(cmd) failed (exit \(status)).\n\(output.suffix(2000))"
+            "Can’t install: \(cmd) exited with status \(status).\n\(output.suffix(2000))"
         case .assetNotFound(let pattern, let available):
-            "No release asset matches “\(pattern)”. Available: \(available.joined(separator: ", "))"
-        case .network(let m): "Download failed: \(m)"
-        case .binaryMissingAfterInstall(let p): "Installation finished but \(p) was not found."
+            "Can’t find a release asset matching \(pattern). Available: \(available.joined(separator: ", "))"
+        case .network(let m): "Can’t download: \(m)"
+        case .binaryMissingAfterInstall(let p): "Can’t find \(p) after installing."
         case .checksumMismatch(let asset, let expected, let actual):
-            "Checksum mismatch for \(asset): expected SHA-256 \(expected), got \(actual). The download was discarded."
-        case .untrustedDownload(let url): "Refusing to download from an untrusted location: \(url)"
+            "Can’t install \(asset): checksum mismatch (expected SHA-256 \(expected), got \(actual)). The download was discarded."
+        case .untrustedDownload(let url): "Can’t download from \(url): the location isn’t trusted."
         }
     }
 }
@@ -539,7 +539,7 @@ public actor ServerManager {
         }
         if fm.fileExists(atPath: final.path) { try fm.removeItem(at: final) }
         try fm.moveItem(at: staging, to: final)
-        report("Installed \(def.name).")
+        report("Installed \(def.name)")
     }
 
     private func runChecked(_ exe: URL, _ args: [String], env: [String: String], cwd: URL,
@@ -731,7 +731,7 @@ public actor ServerManager {
                 Self.logger.error("SHA-256 mismatch for \(asset.name, privacy: .public) (\(expected.source, privacy: .public))")
                 throw ServerManagerError.checksumMismatch(asset: asset.name, expected: expected.hex, actual: actual)
             }
-            report("Verified SHA-256 of \(asset.name) (\(expected.source)).")
+            report("Verified SHA-256 of \(asset.name) (\(expected.source))")
         } else {
             let msg = "Warning: \(repo) publishes no checksum for \(asset.name); installed unverified (https from GitHub only)."
             Self.logger.warning("\(msg, privacy: .public)")

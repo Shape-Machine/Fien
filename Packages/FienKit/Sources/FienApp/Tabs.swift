@@ -43,31 +43,32 @@ struct TabActions {
     @ViewBuilder
     func menu(for d: Document) -> some View {
         Button("Close") { close(d) }
-        Button("Close Others") { for o in group.tabs where o.id != d.id { guard close(o) else { break } } }  // stop on Cancel
-        Button("Close Tabs After") {
+        Button("Close others") { for o in group.tabs where o.id != d.id { guard close(o) else { break } } }  // stop on Cancel
+        Button("Close tabs after") {
             if let i = group.tabs.firstIndex(where: { $0.id == d.id }) {
                 for o in group.tabs.suffix(from: i + 1) { guard close(o) else { break } }
             }
         }
         Divider()
-        Button("Split Right") {
+        Button("Split right") {
             controller.workspace.select(d, in: group)
             controller.workspace.splitActive(axis: .horizontal)
         }
-        Button("Split Down") {
+        Button("Split down") {
             controller.workspace.select(d, in: group)
             controller.workspace.splitActive(axis: .vertical)
         }
         if let u = d.url {
             Divider()
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([u]) }
-            Button("Reveal in Side Bar") {
+            Button("Reveal in sidebar") {
                 controller.ui.sidebarVisible = true
                 controller.workspace.folder(containing: u)?.tree.reveal(u)
             }
-            Button("Copy Path") {
+            Button("Copy path") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(u.path, forType: .string)
+                controller.showStatus("Path copied")
             }
         }
     }
@@ -143,7 +144,7 @@ struct TabBar: View {
         HStack(spacing: 0) {
             if reserveTrafficLights { Color.clear.frame(width: 72).contentShape(Rectangle()).windowDraggable() }
             if showSidebarToggle {
-                TabStripButton(systemImage: controller.sidebarToggleIcon, help: "Toggle Sidebar (⌘K ⌘B)", colors: colors) {
+                TabStripButton(systemImage: controller.sidebarToggleIcon, help: "Toggle sidebar (⌘K ⌘B)", colors: colors) {
                     controller.ui.sidebarVisible.toggle()
                 }
             }
@@ -284,7 +285,7 @@ struct VerticalTabBar: View {
             HStack(spacing: 0) {
                 if reserveTrafficLights { Color.clear.frame(width: 72).contentShape(Rectangle()).windowDraggable() }
                 if showSidebarToggle {
-                    TabStripButton(systemImage: controller.sidebarToggleIcon, help: "Toggle Sidebar (⌘K ⌘B)", colors: colors) {
+                    TabStripButton(systemImage: controller.sidebarToggleIcon, help: "Toggle sidebar (⌘K ⌘B)", colors: colors) {
                         controller.ui.sidebarVisible.toggle()
                     }
                 }

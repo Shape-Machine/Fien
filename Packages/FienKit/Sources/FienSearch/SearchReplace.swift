@@ -123,7 +123,7 @@ public enum SearchReplace {
             do {
                 data = try Data(contentsOf: targetURL)
             } catch {
-                summary.failures.append(Failure(url: url, reason: "couldn’t be read: \(reason(error))"))
+                summary.failures.append(Failure(url: url, reason: "can’t be read: \(reason(error))"))
                 continue
             }
             if data.count > options.maxFileSizeBytes { continue }
@@ -147,7 +147,7 @@ public enum SearchReplace {
             do {
                 try out.write(to: targetURL, options: .atomic)
             } catch {
-                summary.failures.append(Failure(url: url, reason: "couldn’t be written: \(reason(error))"))
+                summary.failures.append(Failure(url: url, reason: "can’t be written: \(reason(error))"))
                 continue
             }
             if let perms = attrs?[.posixPermissions] {

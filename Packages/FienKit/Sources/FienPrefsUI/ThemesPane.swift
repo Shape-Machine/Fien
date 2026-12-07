@@ -60,14 +60,14 @@ struct ThemesPane: View {
             return true
         } isTargeted: { dropTargeted = $0 }
         .onDisappear { model.cancelPreview() }
-        .alert("Some Themes Could Not Be Imported", isPresented: Binding(get: { errors != nil }, set: { if !$0 { errors = nil } })) {
+        .alert("Can’t import some themes", isPresented: Binding(get: { errors != nil }, set: { if !$0 { errors = nil } })) {
             Button("OK", role: .cancel) { errors = nil }
         } message: { Text(errors ?? "") }
     }
 
     private func chooseFiles() {
         let panel = NSOpenPanel()
-        panel.title = "Import Themes"
+        panel.title = "Import themes"
         panel.prompt = "Import"
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
@@ -167,13 +167,13 @@ struct BrowseThemesView: View {
             VStack(spacing: 8) {
                 Image(systemName: "wifi.exclamationmark").font(.ui(.title2)).foregroundStyle(.secondary)
                 Text(err).foregroundStyle(.secondary)
-                Button("Try Again") { store.search() }
+                Button("Try again") { store.search() }
             }
             .padding(30)
         } else if store.isSearching {
             ProgressView().controlSize(.small).padding(24)
         } else if store.visibleEntries.isEmpty {
-            Text(store.query.isEmpty ? "No themes." : "No themes match “\(store.query)”.")
+            Text(store.query.isEmpty ? "No themes" : "No themes match \(store.query)")
                 .foregroundStyle(.secondary).padding(30)
         }
     }
@@ -317,9 +317,9 @@ struct PreviewBar: View {
                 // A pack with both kinds: set both slots at once.
                 let d = theme.isDark ? theme : darks[0], l = theme.isDark ? lights[0] : theme
                 Button("Use \(l.name) & \(d.name)") { use(dark: d.name, light: l.name) }
-                    .help("Use \(l.name) in Light mode and \(d.name) in Dark mode")
+                    .help("Use \(l.name) for light appearance and \(d.name) for dark")
             }
-            Button(theme.isDark ? "Use for Dark Mode" : "Use for Light Mode") {
+            Button(theme.isDark ? "Use for dark appearance" : "Use for light appearance") {
                 use(dark: theme.isDark ? theme.name : nil, light: theme.isDark ? nil : theme.name)
             }
             .buttonStyle(.borderedProminent)
@@ -340,10 +340,22 @@ struct PreviewBar: View {
                 if !store.isInstalled(entry.id) { try await store.install(entry) }
                 model.useTheme(dark: dark, light: light)
             } catch {
-                self.error = "Could not install: \(error)"
+                self.error = "Can’t install \(entry.displayName): \(errorReason(error))."
             }
         }
     }
+}
+
+/// An error as the reason part of `Can't <verb> <thing>: <reason>.`: lowercase start, no
+/// trailing period.
+func errorReason(_ error: any Error) -> String {
+    var s = error.localizedDescription
+    while s.hasSuffix(".") { s.removeLast() }
+    // Lowercase a leading capital unless it starts an acronym ("URL", "SHA-256").
+    if let f = s.first, f.isUppercase, s.dropFirst().first?.isLowercase ?? true {
+        s = f.lowercased() + s.dropFirst()
+    }
+    return s
 }
 
 // MARK: Installed
@@ -357,7 +369,7 @@ struct InstalledThemesView: View {
     var body: some View {
         let s = model.settings.settings
         Form {
-            Section("Built In") {
+            Section("Built-in") {
                 ThemeRow(model: model, names: [ThemeLibrary.builtInDarkName, ThemeLibrary.builtInLightName],
                          title: "Fien", subtitle: "Included with Fien", current: s)
             }
@@ -372,17 +384,17 @@ struct InstalledThemesView: View {
                                 if store.hasUpdate(m) {
                                     Button("Update to \(store.latestVersions[m.id] ?? "")") { update(m) }
                                 }
-                                Button("Remove", role: .destructive) { remove { try store.uninstall(m.id) } }
+                                Button("Uninstall", role: .destructive) { remove("uninstall \(m.displayName)") { try store.uninstall(m.id) } }
                             }
                         }
                     }
                 }
             }
             if !store.looseFiles.isEmpty {
-                Section("Theme Files") {
+                Section("Theme files") {
                     ForEach(store.looseFiles, id: \.file) { f in
                         ThemeRow(model: model, names: [f.name], title: f.name, subtitle: f.file, current: s) {
-                            Button("Remove", role: .destructive) { remove { try store.removeLooseFile(f.file) } }
+                            Button("Delete", role: .destructive) { remove("delete \(f.file)") { try store.removeLooseFile(f.file) } }
                         }
                     }
                 }
@@ -409,12 +421,13 @@ struct InstalledThemesView: View {
 
     private func update(_ m: ThemePackageManifest) {
         Task {
-            do { try await store.update(m); model.themesRevision += 1; model.onThemesChanged() } catch { self.error = "\(error)" }
+            do { try await store.update(m); model.themesRevision += 1; model.onThemesChanged() } catch { self.error = "Can’t update \(m.displayName): \(errorReason(error))." }
         }
     }
 
-    private func remove(_ body: () throws -> Void) {
-        do { try body(); model.themesRevision += 1; model.onThemesChanged() } catch let e { error = "\(e)" }
+    /// Runs `body`; on failure shows `Can't <action>: <reason>.` (`action` is e.g. "delete x.json").
+    private func remove(_ action: String, _ body: () throws -> Void) {
+        do { try body(); model.themesRevision += 1; model.onThemesChanged() } catch let e { error = "Can’t \(action): \(errorReason(e))." }
     }
 }
 
@@ -461,8 +474,8 @@ struct FlowChips: View {
                     let t = model.themes.theme(named: name)
                     let inUse = name == current.themeDark || name == current.themeLight
                     Menu {
-                        Button("Use for Dark Mode") { model.useTheme(dark: name, light: nil) }
-                        Button("Use for Light Mode") { model.useTheme(dark: nil, light: name) }
+                        Button("Use for dark appearance") { model.useTheme(dark: name, light: nil) }
+                        Button("Use for light appearance") { model.useTheme(dark: nil, light: name) }
                     } label: {
                         HStack(spacing: 5) {
                             Circle().fill(Color(nsColor: (t?.background ?? .init(hex: "#808080")).nsColor))

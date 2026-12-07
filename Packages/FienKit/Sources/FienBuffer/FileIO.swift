@@ -324,7 +324,7 @@ extension TextBuffer {
         defer { try? input.close() }
         let output: FileHandle
         do { output = try FileHandle(forWritingTo: target) } catch {
-            throw BufferError.io("You don't have permission to write \(target.lastPathComponent).")
+            throw BufferError.io("permission denied")
         }
         defer { try? output.close() }
         try output.truncate(atOffset: 0)
@@ -338,7 +338,7 @@ extension TextBuffer {
     private func writeNewFile(at tmp: URL, encoding: TextEncoding, lineEnding: LineEnding, rawLineEndings: Bool) throws {
         let fm = FileManager.default
         guard fm.createFile(atPath: tmp.path, contents: nil) else {
-            throw BufferError.io("Cannot create temporary file in \(tmp.deletingLastPathComponent().path)")
+            throw BufferError.io("can’t create a temporary file in \(tmp.deletingLastPathComponent().path)")
         }
         do {
             let handle = try FileHandle(forWritingTo: tmp)
@@ -378,7 +378,7 @@ extension TextBuffer {
                 case .utf16BE: data = s.data(using: .utf16BigEndian).map { Data([0xFE, 0xFF]) + $0 }
                 default: data = Self.encodeCP1252(s).map { Data($0) }
                 }
-                guard let data else { throw BufferError.encoding("The text cannot be represented in \(encoding.displayName).") }
+                guard let data else { throw BufferError.encoding("the text can’t be represented in \(encoding.displayName)") }
                 try handle.write(contentsOf: data)
             }
             try handle.synchronize()

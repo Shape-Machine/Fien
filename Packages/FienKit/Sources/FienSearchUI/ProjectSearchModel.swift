@@ -90,7 +90,7 @@ public final class ProjectSearchModel {
         guard let options, !options.pattern.isEmpty else { summary = ""; lastOptions = nil; return }
         let roots = workspace.folderURLs
         guard !roots.isEmpty else {
-            summary = "Open a folder to search the project"
+            summary = "No folder open. Open one (⌘O)"
             return
         }
         lastOptions = options
@@ -205,20 +205,26 @@ public final class ProjectSearchModel {
         lastOptions != nil && !results.isEmpty && !isSearching
     }
 
-    /// The search that Replace All will run, e.g. `“foo\(bar)” (regex, match case)`.
+    /// The search that Replace all will run, e.g. `foo\(bar) (regex, match case)`.
     public var replacePatternDescription: String {
         guard let o = lastOptions else { return "" }
         var flags: [String] = []
         if o.isRegex { flags.append("regex") }
         if o.caseSensitive { flags.append("match case") }
         if o.wholeWord { flags.append("whole word") }
-        let quoted = "“\(o.pattern)”"
-        return flags.isEmpty ? quoted : "\(quoted) (\(flags.joined(separator: ", ")))"
+        return flags.isEmpty ? o.pattern : "\(o.pattern) (\(flags.joined(separator: ", ")))"
     }
 
-    /// Full text for the Replace All confirmation.
+    /// Title of the Replace all confirmation: the question, naming what is replaced.
+    public var replaceConfirmationTitle: String {
+        "Replace \(Self.resultsText(matchCount, files: results.count))?"
+    }
+
+    /// Body of the Replace all confirmation: what happens, and the cost.
     public var replaceConfirmationMessage: String {
-        "Replace \(replacePatternDescription) — \(replaceSummary) — with “\(replacement)”? Open files are changed in the editor (undoable, left unsaved); other files are rewritten on disk. UTF-16 files that aren’t open are skipped."
+        let with = replacement.isEmpty ? "nothing" : replacement
+        let more = isCapped || isSearching ? " More results than shown may be replaced." : ""
+        return "Replaces \(replacePatternDescription) with \(with).\(more) Open files change in the editor and stay unsaved; other files are rewritten on disk. UTF-16 files that aren’t open are skipped."
     }
 
     /// Files left untouched by the last replace-all because they are UTF-16 on disk (and not
@@ -289,7 +295,7 @@ public final class ProjectSearchModel {
         return total
     }
 
-    /// Outcome of the last Replace All, e.g. "Replaced 12 in 4 files; 2 files failed" (nil
+    /// Outcome of the last Replace all, e.g. "Replaced 12 in 4 files; can’t change 2 files" (nil
     /// until one runs; cleared by the next search started from the fields).
     public private(set) var lastReplaceStatus: String?
     /// Files the last Replace All could not change, with reasons.
@@ -304,7 +310,7 @@ public final class ProjectSearchModel {
 
     static func replaceStatusText(replacements: Int, files: Int, failures: Int) -> String {
         var s = "Replaced \(replacements.formatted()) in \(files.formatted()) \(files == 1 ? "file" : "files")"
-        if failures > 0 { s += "; \(failures.formatted()) \(failures == 1 ? "file" : "files") failed" }
+        if failures > 0 { s += "; can’t change \(failures.formatted()) \(failures == 1 ? "file" : "files")" }
         return s
     }
 
@@ -324,7 +330,7 @@ public final class ProjectSearchModel {
             doc.editor.setSelection(Selection(anchor: lo, head: hi))
             workspace.reveal(doc, range: lo..<hi)
         } catch {
-            workspace.statusMessage = "Couldn't open \(result.relativePath): \(error.localizedDescription)"
+            workspace.statusMessage = "Can’t open \(result.relativePath): \(error.localizedDescription)"
         }
     }
 }

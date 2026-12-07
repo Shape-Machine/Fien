@@ -18,9 +18,9 @@ struct ChangesView: View {
             if repos.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.branch").font(.system(size: 26, weight: .light)).foregroundStyle(.secondary)
-                    Text(controller.workspace.folders.isEmpty ? "No Folder Open" : "No Git Repository").foregroundStyle(.secondary)
+                    Text(controller.workspace.folders.isEmpty ? "No folder open. Open one (⌘O)" : "No Git repository").foregroundStyle(.secondary)
                     if !controller.workspace.folders.isEmpty {
-                        Text("The project’s folders aren’t in a git repository.")
+                        Text("The project’s folders aren’t in a Git repository.")
                             .font(.ui(11)).foregroundStyle(.tertiary).multilineTextAlignment(.center)
                     }
                 }
@@ -77,7 +77,7 @@ private struct RepoSection: View {
             if let statusError = git.statusError {
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    Text("Couldn’t read git status: \(statusError.trimmingCharacters(in: .whitespacesAndNewlines))")
+                    Text("Can’t read Git status: \(statusError.trimmingCharacters(in: .whitespacesAndNewlines))")
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
@@ -87,7 +87,8 @@ private struct RepoSection: View {
                 .padding(.bottom, 4)
             }
             if showsBody {
-                CommitBox(git: git, canCommit: !(snap?.staged.isEmpty ?? true) || git.amend, branch: snap?.headLabel)
+                CommitBox(git: git, canCommit: !(snap?.staged.isEmpty ?? true) || git.amend, branch: snap?.headLabel,
+                          stagedCount: snap?.staged.count ?? 0) { [weak controller] in controller?.announce($0) }
                     .padding(.horizontal, 10)
                     .padding(.top, 2)
                     .padding(.bottom, 6)
@@ -110,17 +111,17 @@ private struct RepoSection: View {
                     let staged = snap.staged
                     let unstaged = snap.unstaged
                     if !staged.isEmpty {
-                        groupHeader("Staged Changes", staged.count) {
-                            iconButton("minus", "Unstage All") { controller.unstage(staged, in: git) }
+                        groupHeader("Staged changes", staged.count) {
+                            iconButton("minus", "Unstage all") { controller.unstage(staged, in: git) }
                         }
                         ForEach(staged) { c in row(c) }
                     }
                     if !unstaged.isEmpty {
                         groupHeader("Changes", unstaged.count) {
-                            iconButton("arrow.uturn.backward", "Discard All Changes…") {
+                            iconButton("arrow.uturn.backward", "Discard all changes…") {
                                 controller.confirmDiscard(unstaged, in: git)
                             }
-                            iconButton("plus", "Stage All") {
+                            iconButton("plus", "Stage all") {
                                 controller.stage(unstaged.filter { $0.area != .conflicted }, in: git)
                             }
                         }
@@ -171,7 +172,7 @@ private struct RepoSection: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(snap?.upstream.map { "Switch Branch… (tracks \($0))" } ?? "Switch Branch… (not published)")
+            .help(snap?.upstream.map { "Switch branch… (tracks \($0))" } ?? "Switch branch… (not published)")
             Spacer(minLength: 4)
             if showsSync {
                 if let busy = git.busy { ProgressView().controlSize(.mini).help(busy) }
@@ -181,7 +182,7 @@ private struct RepoSection: View {
                         .buttonStyle(.plain)
                         .font(.ui(11))
                         .foregroundStyle(.secondary)
-                        .help("Stop \(git.busy ?? "the running git action")")
+                        .help("Stop the running Git action")
                 }
                 Group {
                     iconButton("arrow.trianglehead.2.clockwise", "Fetch") { controller.sync(.fetch, git) }
@@ -202,14 +203,14 @@ private struct RepoSection: View {
         .onHover { hoveringHeader = $0 }
         .help(git.repoRoot?.path ?? "")
         .contextMenu {
-            Button("Switch Branch…") { controller.showBranchPicker(git) }
-            Button("Create Branch…") { controller.promptCreateBranch(git) }
+            Button("Switch branch…") { controller.showBranchPicker(git) }
+            Button("Create branch…") { controller.promptCreateBranch(git) }
             Divider()
             Button("Fetch") { controller.sync(.fetch, git) }
             Button("Pull") { controller.sync(.pull, git) }
             Button("Push") { controller.sync(.push, git) }
             Divider()
-            Button("Amend Last Commit…") { git.amend = true }
+            Button("Amend last commit") { git.amend = true }
             Button("Reveal in Finder") { if let r = git.repoRoot { NSWorkspace.shared.activateFileViewerSelecting([r]) } }
         }
     }
@@ -238,26 +239,27 @@ private struct RepoSection: View {
                 if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { openFile(c) } else { controller.openDiff(c, in: git) }
             }
             .contextMenu {
-                Button("Open Changes") { controller.openDiff(c, in: git) }.disabled(c.area == .conflicted)
-                Button("Open File") { openFile(c) }.disabled(c.code == "D")
+                Button("Open changes") { controller.openDiff(c, in: git) }.disabled(c.area == .conflicted)
+                Button("Open file") { openFile(c) }.disabled(c.code == "D")
                 Divider()
                 if c.area == .staged {
                     Button("Unstage") { controller.unstage([c], in: git) }
                 } else {
                     Button("Stage") { controller.stage([c], in: git) }
                     if c.area != .conflicted {
-                        Button(c.area == .untracked ? "Delete File…" : "Discard Changes…") { controller.confirmDiscard([c], in: git) }
+                        Button(c.area == .untracked ? "Delete file…" : "Discard changes…") { controller.confirmDiscard([c], in: git) }
                     }
                 }
                 Divider()
-                Button("File History") { if let root = git.repoRoot { controller.showFileHistory(root.appendingPathComponent(c.path)) } }
+                Button("File history") { if let root = git.repoRoot { controller.showFileHistory(root.appendingPathComponent(c.path)) } }
                     .disabled(c.area == .untracked)
                 Button("Reveal in Finder") {
                     if let root = git.repoRoot { NSWorkspace.shared.activateFileViewerSelecting([root.appendingPathComponent(c.path)]) }
                 }
-                Button("Copy Relative Path") {
+                Button("Copy relative path") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(c.path, forType: .string)
+                    controller.announce("Path copied")
                 }
             }
     }
@@ -300,7 +302,7 @@ private struct ChangeRow: View {
             Spacer(minLength: 4)
             if hovering {
                 if let discard { iconButton(change.area == .untracked ? "trash" : "arrow.uturn.backward",
-                                            change.area == .untracked ? "Delete File…" : "Discard Changes…", action: discard) }
+                                            change.area == .untracked ? "Delete file…" : "Discard changes…", action: discard) }
                 if let stage { iconButton("plus", "Stage", action: stage) }
                 if let unstage { iconButton("minus", "Unstage", action: unstage) }
             }
@@ -357,6 +359,9 @@ private struct CommitBox: View {
     @Bindable var git: GitCoordinator
     let canCommit: Bool
     let branch: String?
+    /// Staged files when the commit starts, for the success status.
+    let stagedCount: Int
+    let onCommitted: @MainActor (String) -> Void
     @FocusState private var focused: Bool
     /// Set synchronously when a commit starts: `git.busy` is only set once the async commit runs,
     /// so a quick second ⌘↩ would otherwise start a second commit.
@@ -420,8 +425,9 @@ private struct CommitBox: View {
         guard !committing, git.busy == nil else { return }
         guard canCommit else { git.lastError = "Nothing is staged. Stage changes to commit them."; return }
         committing = true
+        let done = git.amend ? "Amended last commit" : "Committed \(stagedCount) \(stagedCount == 1 ? "file" : "files")"
         Task {
-            _ = await git.commit()
+            if await git.commit() { onCommitted(done) }
             committing = false
         }
     }

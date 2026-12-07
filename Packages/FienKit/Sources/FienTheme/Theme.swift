@@ -101,16 +101,19 @@ public enum WorkbenchColor: String, CaseIterable, Sendable {
     }
 }
 
-public enum ThemeError: Error, Sendable, Equatable, CustomStringConvertible {
+/// Why a theme can't be loaded. The text is the reason part of an error message
+/// (`Can't import x.json: <reason>.`): lowercase start, no trailing period.
+public enum ThemeError: Error, Sendable, Equatable, CustomStringConvertible, LocalizedError {
     case invalidFormat(String)
     case unsupportedFileType(String)
 
     public var description: String {
         switch self {
-        case .invalidFormat(let m): "Invalid theme: \(m)"
-        case .unsupportedFileType(let ext): "Unsupported theme file type: \(ext) (expected .vsix, .json, .tmTheme or .sublime-color-scheme)"
+        case .invalidFormat(let m): m
+        case .unsupportedFileType(let ext): "unsupported file type .\(ext) (use .vsix, .json, .tmTheme or .sublime-color-scheme)"
         }
     }
+    public var errorDescription: String? { description }
 }
 
 /// A fully resolved editor theme. Cheap to copy: token-style lookups are memoized in a shared,

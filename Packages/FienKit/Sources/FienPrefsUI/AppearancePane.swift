@@ -16,8 +16,8 @@ struct AppearancePane: View {
         let names = model.themes.availableThemeNames
         let loadErrors = model.themes.loadErrors
         return VStack(spacing: 0) {
-            PaneHeader(title: "Appearance", subtitle: "Fien follows the system light/dark appearance.") {
-                Button("Browse Themes", systemImage: "swatchpalette") { model.selectedTab = .themes }
+            PaneHeader(title: "Appearance", subtitle: "Follows the system light or dark appearance.") {
+                Button("Browse themes", systemImage: "swatchpalette") { model.selectedTab = .themes }
                     .buttonStyle(.glass)
             }
             Form {
@@ -45,7 +45,7 @@ struct AppearancePane: View {
                     .pickerStyle(.segmented)
                     NumberRow(title: "Sidebar row height", value: store.binding(\.sidebarRowHeight), range: 16...44, step: 1, fractionDigits: 0)
                 }
-                Section("Interface Font") {
+                Section("Interface font") {
                     Picker("Font", selection: store.binding(\.uiFontFamily)) {
                         Text("System (SF Pro)").tag("")
                         if !s.uiFontFamily.isEmpty, !families.contains(s.uiFontFamily) {
@@ -57,13 +57,13 @@ struct AppearancePane: View {
                         }
                     }
                     NumberRow(title: "Size", value: store.binding(\.uiFontSize), range: 9...24, step: 0.5, fractionDigits: 1)
-                    Text("Used by the sidebar, tabs, command palette, status and find bar. The editor font is under Editor.")
+                    Text("Font for the sidebar, tabs, command palette, status bar and find bar.")
                         .font(.ui(.caption)).foregroundStyle(.secondary)
                 }
                 Section("Themes") {
                     themePicker("Light appearance", value: s.themeLight, names: names, keyPath: \.themeLight)
                     themePicker("Dark appearance", value: s.themeDark, names: names, keyPath: \.themeDark)
-                    Button("Browse and install more themes…") { model.selectedTab = .themes }
+                    Button("Browse themes") { model.selectedTab = .themes }
                         .buttonStyle(.link)
                 }
                 Section("Preview") {
@@ -74,7 +74,7 @@ struct AppearancePane: View {
                     .padding(.vertical, 4)
                 }
                 if !loadErrors.isEmpty {
-                    Section("Theme Errors") {
+                    Section("Theme errors") {
                         ForEach(loadErrors.keys.sorted(), id: \.self) { file in
                             ErrorText(message: "\(file): \(loadErrors[file] ?? "")")
                         }

@@ -25,9 +25,9 @@ struct GeneralPane: View {
                                     prompt: "node_modules, dist") { store.update(\.searchExcludePatterns, ListText.split($0)) }
                     Toggle("Respect .gitignore", isOn: store.binding(\.respectGitignore))
                 } header: {
-                    Text("Files & Search")
+                    Text("Files & search")
                 } footer: {
-                    Text("Comma-separated glob patterns. Press Return to apply.")
+                    Text("Comma-separated glob patterns, applied when you press Return.")
                         .font(.ui(.caption)).foregroundStyle(.secondary)
                 }
                 Section("Terminal") {
@@ -40,7 +40,7 @@ struct GeneralPane: View {
                     NumberRow(title: "Large file threshold (MB)", value: store.binding(\.largeFileThresholdMB),
                               range: 1...4096)
                 } header: {
-                    Text("Large Files")
+                    Text("Large files")
                 } footer: {
                     Text("Files above this size open without syntax highlighting or soft wrap.")
                         .font(.ui(.caption)).foregroundStyle(.secondary)

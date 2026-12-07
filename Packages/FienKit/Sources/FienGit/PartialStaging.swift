@@ -239,7 +239,7 @@ extension GitRepository {
     nonisolated static func replaceAtomically(_ url: URL, with data: Data, permissions: mode_t) throws {
         let name = url.lastPathComponent
         func fail(_ what: String) -> GitCommandError {
-            GitCommandError("Couldn't write \(name): \(what)")
+            GitCommandError("Can’t write \(name): \(what)")
         }
         let dir = url.deletingLastPathComponent()
         let tmp = dir.appendingPathComponent(".\(name).fien-\(UUID().uuidString.prefix(8))")

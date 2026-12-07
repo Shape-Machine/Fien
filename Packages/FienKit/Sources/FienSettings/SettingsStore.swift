@@ -104,12 +104,12 @@ public final class SettingsStore {
             let text: String
             if let data = FileManager.default.contents(atPath: fileURL.path) {
                 guard let s = String(data: data, encoding: .utf8) else {
-                    loadError = "settings.json isn’t valid UTF-8 text, so it wasn’t changed. Fix or re-save it as UTF-8."
+                    loadError = "Can’t update settings.json: it isn’t valid UTF-8, so it wasn’t changed. Re-save it as UTF-8."
                     return false
                 }
                 text = s
             } else if FileManager.default.fileExists(atPath: fileURL.path) {
-                loadError = "settings.json couldn’t be read, so it wasn’t changed."
+                loadError = "Can’t update settings.json: the file can’t be read, so it wasn’t changed."
                 return false
             } else {
                 text = ""
@@ -118,10 +118,10 @@ public final class SettingsStore {
             if updated != text { try Self.writeThroughSymlinks(Data(updated.utf8), to: fileURL) }
             return true
         } catch let e as JSONCError {
-            loadError = "settings.json: \(e.message)"
+            loadError = "Can’t update settings.json: \(e.message)."
             return false
         } catch {
-            loadError = "settings.json: \(error.localizedDescription)"
+            loadError = "Can’t update settings.json: \(error.localizedDescription)"
             return false
         }
     }

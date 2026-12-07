@@ -430,11 +430,11 @@ public final class AppController: NSObject, NSApplicationDelegate {
                     try? FileManager.default.removeItem(at: dest)
                 }
                 try FileManager.default.createSymbolicLink(at: dest, withDestinationURL: src)
-                alert("Installed “fien”", "Linked \(dest.path) → \(src.path).\(dir.contains(".local") ? "\nMake sure ~/.local/bin is on your PATH." : "")")
+                alert("Installed fien", "Linked \(dest.path) → \(src.path).\(dir.contains(".local") ? "\nMake sure ~/.local/bin is on your PATH." : "")")
                 return
-            } catch { lastError = error.localizedDescription }
+            } catch { lastError = WorkspaceWindowController.reason(error) }
         }
-        alert("Could not install “fien”", "\(lastError)\n\nRun manually:\nsudo ln -sf \"\(src.path)\" /usr/local/bin/fien")
+        alert("Can’t install fien", "\(lastError)\n\nRun manually:\nsudo ln -sf \"\(src.path)\" /usr/local/bin/fien")
     }
 
     func alert(_ title: String, _ text: String) {

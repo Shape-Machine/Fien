@@ -45,7 +45,7 @@ public struct FindBarView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .help(model.showReplace ? "Hide Replace" : "Show Replace")
+            .help(model.showReplace ? "Hide replace" : "Show replace")
 
             FieldBox(isError: model.errorText != nil) {
                 Image(systemName: "magnifyingglass")
@@ -57,10 +57,10 @@ public struct FindBarView: View {
                     .focused($focus, equals: .query)
                     .onKeyPress(.return, phases: .down) { press in handleReturn(press.modifiers, inReplace: false) }
                     .onKeyPress(.escape) { model.hide(); return .handled }
-                OptionToggle(".*", help: "Regular Expression", isOn: $model.isRegex)
-                OptionToggle("Aa", help: "Match Case", isOn: $model.caseSensitive)
-                OptionToggle("\\b", help: "Whole Word", isOn: $model.wholeWord)
-                OptionToggle(symbol: "selection.pin.in.out", help: "Find in Selection", isOn: $model.inSelection)
+                OptionToggle(".*", help: "Regular expression", isOn: $model.isRegex)
+                OptionToggle("Aa", help: "Match case", isOn: $model.caseSensitive)
+                OptionToggle("\\b", help: "Whole word", isOn: $model.wholeWord)
+                OptionToggle(symbol: "selection.pin.in.out", help: "Find in selection", isOn: $model.inSelection)
             }
             .frame(minWidth: 180, maxWidth: 420)
 
@@ -73,14 +73,14 @@ public struct FindBarView: View {
                 .help(model.errorText ?? "")
 
             HStack(spacing: 0) {
-                IconButton(symbol: "chevron.up", help: "Previous Match (⇧↩)", disabled: model.matches.isEmpty) { model.findPrevious() }
-                IconButton(symbol: "chevron.down", help: "Next Match (↩)", disabled: model.matches.isEmpty) { model.findNext() }
-                IconButton(symbol: "text.cursor", help: "Select All Matches (⌥↩)", disabled: model.matches.isEmpty) { model.selectAllMatches() }
+                IconButton(symbol: "chevron.up", help: "Previous match (⇧↩)", disabled: model.matches.isEmpty) { model.findPrevious() }
+                IconButton(symbol: "chevron.down", help: "Next match (↩)", disabled: model.matches.isEmpty) { model.findNext() }
+                IconButton(symbol: "text.cursor", help: "Select all matches (⌥↩)", disabled: model.matches.isEmpty) { model.selectAllMatches() }
             }
 
             Spacer(minLength: 0)
 
-            IconButton(symbol: "xmark", help: "Close (Esc)") { model.hide() }
+            IconButton(symbol: "xmark", help: "Close (⎋)") { model.hide() }
         }
         .frame(height: 24)
     }
@@ -108,7 +108,7 @@ public struct FindBarView: View {
             Button("All") { model.replaceAll() }
                 .controlSize(.small)
                 .disabled(model.matches.isEmpty)
-                .help("Replace All (⌘⌥↩)")
+                .help("Replace all (⌥⌘↩)")
             Spacer(minLength: 0)
         }
         .frame(height: 24)

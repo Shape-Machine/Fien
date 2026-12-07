@@ -244,7 +244,7 @@ final class ZipReader: @unchecked Sendable {
         }
         p.waitUntilExit()
         guard p.terminationStatus == 0 else {
-            throw ThemeError.invalidFormat("could not read \(url.lastPathComponent) (unzip exit \(p.terminationStatus))")
+            throw ThemeError.invalidFormat("can’t read \(url.lastPathComponent) (unzip exited with status \(p.terminationStatus))")
         }
         return data
     }

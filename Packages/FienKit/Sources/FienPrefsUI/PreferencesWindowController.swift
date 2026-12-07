@@ -15,7 +15,7 @@ public enum PreferencesTab: String, CaseIterable, Sendable {
         case .editor: "Editor"
         case .appearance: "Appearance"
         case .themes: "Themes"
-        case .keybindings: "Key Bindings"
+        case .keybindings: "Key bindings"
         case .languageServers: "Languages"
         }
     }

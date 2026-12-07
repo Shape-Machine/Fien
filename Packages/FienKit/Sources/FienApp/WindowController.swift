@@ -15,7 +15,7 @@ enum PanelKind: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .search: "Find in Files"
+        case .search: "Find in files"
         case .problems: "Problems"
         case .output: "Output"
         }
@@ -113,9 +113,9 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
         }
         workspace.confirmReloadDirty = { doc in
             let a = NSAlert()
-            a.messageText = "“\(doc.displayName)” changed on disk."
-            a.informativeText = "The file has unsaved changes in Fien. Reload it from disk and lose your changes?"
-            a.addButton(withTitle: "Keep My Changes")
+            a.messageText = "Reload \(doc.displayName) from disk?"
+            a.informativeText = "It changed on disk. Reloading discards your unsaved changes."
+            a.addButton(withTitle: "Keep my changes")
             a.addButton(withTitle: "Reload")
             return a.runModal() == .alertSecondButtonReturn
         }
@@ -408,7 +408,7 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
             return true
         case .prefix:
             pendingStrokes = seq
-            ui.chordHint = KeySequence(seq).displayString + " was pressed. Waiting for second key…"
+            ui.chordHint = KeySequence(seq).displayString + " pressed, waiting for the next key…"
             return true
         case .none:
             if !pendingStrokes.isEmpty {

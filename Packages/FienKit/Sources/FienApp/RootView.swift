@@ -305,7 +305,7 @@ struct GroupView: View {
         HStack(spacing: 0) {
             Color.clear.frame(width: 72)
             if showToggle {
-                TabStripButton(systemImage: controller.sidebarToggleIcon, help: "Toggle Sidebar (⌘K ⌘B)", colors: colors) {
+                TabStripButton(systemImage: controller.sidebarToggleIcon, help: "Toggle sidebar (⌘K ⌘B)", colors: colors) {
                     controller.ui.sidebarVisible.toggle()
                 }
                 .frame(height: Self.titleStripHeight)
@@ -384,9 +384,9 @@ struct EmptyGroupView: View {
                 .frame(width: 58, height: 41)
                 .padding(.bottom, 6)
             VStack(alignment: .leading, spacing: 6) {
-                hint("Goto Anything", "⌘P")
-                hint("Command Palette", "⇧⌘P")
-                hint("New File", "⌘N")
+                hint("Go to file…", "⌘P")
+                hint("Command palette", "⇧⌘P")
+                hint("New file", "⌘N")
                 hint("Open…", "⌘O")
             }
         }

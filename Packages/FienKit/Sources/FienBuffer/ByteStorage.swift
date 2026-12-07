@@ -138,14 +138,25 @@ public final class ByteStorage: @unchecked Sendable {
     }
 }
 
-public enum BufferError: Error, Sendable, CustomStringConvertible {
+/// A file read or write failure. The text is the reason part of an error message
+/// (`Can't save app.swift: <reason>.`): it starts lowercase and has no trailing period, so callers
+/// can compose it.
+public enum BufferError: Error, Sendable, CustomStringConvertible, LocalizedError {
     case io(String)
     case encoding(String)
     public var description: String {
         switch self {
-        case .io(let s): return "I/O error: \(s)"
-        case .encoding(let s): return "Encoding error: \(s)"
+        case .io(let s), .encoding(let s): return Self.reason(s)
         }
+    }
+    public var errorDescription: String? { description }
+
+    /// `strerror` text ("Permission denied") as a reason: lowercase start, no trailing period.
+    static func reason(_ s: String) -> String {
+        var s = s
+        while s.hasSuffix(".") { s.removeLast() }
+        if let f = s.first, f.isUppercase, s.dropFirst().first?.isLowercase ?? true { s = f.lowercased() + s.dropFirst() }
+        return s
     }
 }
 

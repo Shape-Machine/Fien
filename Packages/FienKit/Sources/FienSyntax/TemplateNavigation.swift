@@ -1,7 +1,7 @@
 import Foundation
 
 /// Text-level navigation for templating languages: the blocks and macros a template defines
-/// (Goto Symbol) and the other templates it names (Goto Definition on `extends`, `include`,
+/// (Go to symbol) and the other templates it names (Go to definition on `extends`, `include`,
 /// `render` …). Keyed by the grammar name, so it works for every template grammar alike.
 public enum TemplateNavigation {
     static let templateGrammars: Set<String> = [

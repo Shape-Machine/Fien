@@ -19,7 +19,7 @@ struct KeybindingsPane: View {
         let resolver = keymap.resolver
         let rows = filteredRows(resolver.allBindings)
         VStack(alignment: .leading, spacing: 8) {
-            PaneHeader(title: "Key Bindings", subtitle: "\(resolver.allBindings.count) effective bindings") {
+            PaneHeader(title: "Key bindings", subtitle: "\(resolver.allBindings.count) effective bindings") {
                 Button("Open keymap.json") { model.onOpenFile(keymap.fileURL) }
                     .buttonStyle(.glass)
             }

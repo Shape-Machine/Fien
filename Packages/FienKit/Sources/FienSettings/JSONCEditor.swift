@@ -62,7 +62,7 @@ public enum JSONCEditor {
                 let prefix = text.isEmpty || text.hasSuffix("\n") ? text : text + "\n"
                 return prefix + "{\n  \(keyText): \(valueText)\n}\n"
             }
-            throw JSONCError("Cannot update settings: the file is not a valid JSON object")
+            throw JSONCError("the file isn’t a valid JSON object")
         }
         var b = Array(text.utf8)
         if let m = doc.members.last(where: { $0.key == key }) {

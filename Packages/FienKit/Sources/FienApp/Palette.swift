@@ -223,12 +223,13 @@ final class PaletteModel {
                     guard let c, let d = c.workspace.activeDocument else { return }
                     if d.isDirty {
                         let a = NSAlert()
-                        a.messageText = "Reopening discards unsaved changes to “\(d.displayName)”."
+                        a.messageText = "Reopen \(d.displayName) with \(enc.displayName)?"
+                        a.informativeText = "Unsaved changes are discarded."
                         a.addButton(withTitle: "Reopen")
                         a.addButton(withTitle: "Cancel")
                         guard a.runModal() == .alertFirstButtonReturn else { return }
                     }
-                    do { try d.reopen(with: enc, settings: c.workspace.settings) } catch { c.app.alert("Can’t reopen", error.localizedDescription) }
+                    do { try d.reopen(with: enc, settings: c.workspace.settings) } catch { c.app.alert("Can’t reopen \(d.displayName)", WorkspaceWindowController.reason(error)) }
                     for (k, v) in c.editorViews where k.hasSuffix(d.id.uuidString) { v.highlighter = d.highlighter }
                 },
                 PaletteItem(title: "Save with \(enc.displayName)") { [weak c] in
@@ -246,18 +247,18 @@ final class PaletteModel {
             }
         case .indentation:
             var out: [PaletteItem] = [
-                PaletteItem(title: "Indent Using Spaces") { [weak c] in c?.setIndentation(spaces: true, size: nil) },
-                PaletteItem(title: "Indent Using Tabs") { [weak c] in c?.setIndentation(spaces: false, size: nil) },
+                PaletteItem(title: "Indent using spaces") { [weak c] in c?.setIndentation(spaces: true, size: nil) },
+                PaletteItem(title: "Indent using tabs") { [weak c] in c?.setIndentation(spaces: false, size: nil) },
             ]
             for n in [2, 3, 4, 8] {
-                out.append(PaletteItem(title: "Tab Width: \(n)") { [weak c] in
+                out.append(PaletteItem(title: "Tab width: \(n)") { [weak c] in
                     guard let c, let e = c.activeEditorView?.editor else { return }
                     c.setIndentation(spaces: e.config.insertSpaces, size: n)
                 })
             }
-            out.append(PaletteItem(title: "Convert Indentation to Spaces") { [weak c] in c?.convertIndentation(toSpaces: true) })
-            out.append(PaletteItem(title: "Convert Indentation to Tabs") { [weak c] in c?.convertIndentation(toSpaces: false) })
-            out.append(PaletteItem(title: "Guess Indentation from Buffer") { [weak c] in
+            out.append(PaletteItem(title: "Convert indentation to spaces") { [weak c] in c?.convertIndentation(toSpaces: true) })
+            out.append(PaletteItem(title: "Convert indentation to tabs") { [weak c] in c?.convertIndentation(toSpaces: false) })
+            out.append(PaletteItem(title: "Detect indentation from contents") { [weak c] in
                 guard let c, let e = c.activeEditorView?.editor, let g = IndentationDetector.detect(e.buffer) else { return }
                 c.setIndentation(spaces: g.insertSpaces, size: g.insertSpaces ? g.tabSize : nil)
             })
@@ -365,7 +366,7 @@ final class PaletteModel {
         }
     }
 
-    /// Goto Anything listing files (not one of its `>`, `@`, `:` or `#` prefixes).
+    /// Go to file listing files (not one of its `>`, `@`, `:` or `#` prefixes).
     private var isFileMode: Bool {
         if case .files = effectiveMode().0 { return true }
         return false
@@ -379,7 +380,7 @@ final class PaletteModel {
     private func rank(_ items: [PaletteItem], _ q: String) {
         let titles = items.map(\.title)
         // File paths keep full fuzzy matching; titles drop letters scattered inside words,
-        // so "sort" doesn't list "Close Other Tabs".
+        // so "sort" doesn’t list "Close other tabs".
         let ranked = isFileMode
             ? FuzzyMatcher.rank(query: q, candidates: titles, limit: 300)
             : FuzzyMatcher.rankTitles(query: q, titles: titles, limit: 300)
