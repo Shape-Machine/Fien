@@ -38,7 +38,7 @@ struct SidebarView: View {
         // Drawn in SwiftUI rather than as a segmented `Picker`: AppKit's segmented control
         // ignores SwiftUI fonts, and this switch must follow the interface font.
         return SidebarModeSwitch(mode: mode, changesTitle: changed > 0 ? "Changes \(changed)" : "Changes")
-        .help("Files (⌘K ⌘B) / Changes (⌃⇧G)")
+        .help(controller.app.keymap.help("Files", "toggle_side_bar") + " / " + controller.app.keymap.help("Changes", "show_changes"))
     }
 
     private var files: some View {
@@ -168,7 +168,7 @@ struct SidebarView: View {
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "folder").font(.system(size: 30, weight: .light)).foregroundStyle(.secondary)
-                    Text("No folder open. Open one (⌘O)").foregroundStyle(.secondary)
+                    Text(controller.app.keymap.noFolderMessage).foregroundStyle(.secondary)
                     Button("Open folder…") { controller.app.commands.run("open_folder", window: controller) }
                         .buttonStyle(.glass)
                 }

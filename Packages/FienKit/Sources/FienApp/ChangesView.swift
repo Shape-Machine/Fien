@@ -18,7 +18,7 @@ struct ChangesView: View {
             if repos.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.branch").font(.system(size: 26, weight: .light)).foregroundStyle(.secondary)
-                    Text(controller.workspace.folders.isEmpty ? "No folder open. Open one (⌘O)" : "No Git repository").foregroundStyle(.secondary)
+                    Text(controller.workspace.folders.isEmpty ? controller.app.keymap.noFolderMessage : "No Git repository").foregroundStyle(.secondary)
                     if !controller.workspace.folders.isEmpty {
                         Text("The project’s folders aren’t in a Git repository.")
                             .font(.ui(11)).foregroundStyle(.tertiary).multilineTextAlignment(.center)

@@ -15,6 +15,9 @@ public final class ProjectSearchModel {
 
     public let workspace: Workspace
 
+    /// Shown when a search runs with no folder open; the window sets it from the keymap.
+    public var noFolderMessage: () -> String = { "No folder open" }
+
     public init(workspace: Workspace) {
         self.workspace = workspace
     }
@@ -90,7 +93,7 @@ public final class ProjectSearchModel {
         guard let options, !options.pattern.isEmpty else { summary = ""; lastOptions = nil; return }
         let roots = workspace.folderURLs
         guard !roots.isEmpty else {
-            summary = "No folder open. Open one (⌘O)"
+            summary = noFolderMessage()
             return
         }
         lastOptions = options

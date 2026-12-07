@@ -51,7 +51,11 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
     let ui = WindowUIState()
     let findBar = FindBarModel()
     let palette = PaletteModel()
-    lazy var projectSearch = ProjectSearchModel(workspace: workspace)
+    lazy var projectSearch: ProjectSearchModel = {
+        let m = ProjectSearchModel(workspace: workspace)
+        m.noFolderMessage = { [unowned self] in self.app.keymap.noFolderMessage }
+        return m
+    }()
     let hover = HoverController()
     let signature = SignatureHelpController()
     let spell = SpellChecker()

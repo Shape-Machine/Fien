@@ -305,7 +305,7 @@ struct GroupView: View {
         HStack(spacing: 0) {
             Color.clear.frame(width: 72)
             if showToggle {
-                TabStripButton(systemImage: controller.sidebarToggleIcon, help: "Toggle sidebar (⌘K ⌘B)", colors: colors) {
+                TabStripButton(systemImage: controller.sidebarToggleIcon, help: controller.app.keymap.help("Toggle sidebar", "toggle_side_bar"), colors: colors) {
                     controller.ui.sidebarVisible.toggle()
                 }
                 .frame(height: Self.titleStripHeight)
@@ -384,19 +384,22 @@ struct EmptyGroupView: View {
                 .frame(width: 58, height: 41)
                 .padding(.bottom, 6)
             VStack(alignment: .leading, spacing: 6) {
-                hint("Go to file…", "⌘P")
-                hint("Command palette", "⇧⌘P")
-                hint("New file", "⌘N")
-                hint("Open…", "⌘O")
+                hint("Go to file…", "goto_anything")
+                hint("Command palette", "show_command_palette")
+                hint("New file", "new_file")
+                hint("Open…", "open")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(colors.background)
         .onTapGesture(count: 2) { controller.app.commands.run("new_file", window: controller) }
     }
-    func hint(_ t: String, _ k: String) -> some View {
-        HStack { Text(t).foregroundStyle(colors.secondary); Spacer(minLength: 24); Text(k).foregroundStyle(colors.secondary).monospaced() }
-            .font(.ui(12)).frame(width: 220)
+    /// A command and its current shortcut; hidden when the user's keymap leaves it unbound.
+    @ViewBuilder func hint(_ t: String, _ command: String) -> some View {
+        if let k = controller.app.keymap.shortcut(for: command) {
+            HStack { Text(t).foregroundStyle(colors.secondary); Spacer(minLength: 24); Text(k).foregroundStyle(colors.secondary).monospaced() }
+                .font(.ui(12)).frame(width: 220)
+        }
     }
 }
 

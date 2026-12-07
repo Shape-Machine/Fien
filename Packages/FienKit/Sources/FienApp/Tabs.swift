@@ -144,7 +144,7 @@ struct TabBar: View {
         HStack(spacing: 0) {
             if reserveTrafficLights { Color.clear.frame(width: 72).contentShape(Rectangle()).windowDraggable() }
             if showSidebarToggle {
-                TabStripButton(systemImage: controller.sidebarToggleIcon, help: "Toggle sidebar (⌘K ⌘B)", colors: colors) {
+                TabStripButton(systemImage: controller.sidebarToggleIcon, help: controller.app.keymap.help("Toggle sidebar", "toggle_side_bar"), colors: colors) {
                     controller.ui.sidebarVisible.toggle()
                 }
             }
@@ -285,7 +285,7 @@ struct VerticalTabBar: View {
             HStack(spacing: 0) {
                 if reserveTrafficLights { Color.clear.frame(width: 72).contentShape(Rectangle()).windowDraggable() }
                 if showSidebarToggle {
-                    TabStripButton(systemImage: controller.sidebarToggleIcon, help: "Toggle sidebar (⌘K ⌘B)", colors: colors) {
+                    TabStripButton(systemImage: controller.sidebarToggleIcon, help: controller.app.keymap.help("Toggle sidebar", "toggle_side_bar"), colors: colors) {
                         controller.ui.sidebarVisible.toggle()
                     }
                 }

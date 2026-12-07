@@ -15,7 +15,8 @@ public final class KeymapStore {
     }
 
     public static let userFileTemplate = #"""
-    // Fien key bindings. Entries here override the defaults.
+    // Fien key bindings. An entry here replaces the command's default shortcuts; list a
+    // default too if you want to keep it.
     //   { "keys": "cmd+shift+d", "command": "duplicate_line" },
     //   { "keys": "cmd+k cmd+u", "command": "upper_case", "when": "editorFocus" },
     //   { "keys": "cmd+d", "command": "-find_under_expand" }   // remove a default binding
@@ -58,5 +59,20 @@ public final class KeymapStore {
         } catch {
             loadError = "keymap.json: \(error.localizedDescription)"
         }
+    }
+
+    /// The shortcut a command answers to, as menus show it (`"⇧⌘P"`), or nil when it has none.
+    public func shortcut(for command: String) -> String? {
+        resolver.bindings(forCommand: command).first?.displayString
+    }
+
+    /// "No folder open", with the open shortcut when there is one.
+    public var noFolderMessage: String {
+        shortcut(for: "open").map { "No folder open. Open one (\($0))" } ?? "No folder open"
+    }
+
+    /// A tooltip naming a command's shortcut, `"Toggle sidebar (⌘K ⌘B)"`, or just the label.
+    public func help(_ label: String, _ command: String) -> String {
+        shortcut(for: command).map { "\(label) (\($0))" } ?? label
     }
 }

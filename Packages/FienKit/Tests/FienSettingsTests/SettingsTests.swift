@@ -316,6 +316,45 @@ import Testing
         #expect(r.invalidBindings.map(\.keys) == ["not+a+key"])
     }
 
+    /// Rebinding a command replaces its default shortcuts instead of adding one more.
+    @Test func userBindingReplacesTheCommandsDefaults() {
+        let defaults = Self.defaults + [
+            Keybinding(keys: "f12", command: "goto_definition", when: "editorFocus"),
+            Keybinding(keys: "cmd+alt+down", command: "goto_definition", when: "editorFocus"),
+        ]
+        let user = [
+            Keybinding(keys: "cmd+shift+o", command: "show_command_palette"),
+            Keybinding(keys: "cmd+b", command: "goto_definition"),
+        ]
+        let r = KeymapResolver(defaults: defaults, user: user)
+        #expect(r.resolve([stroke("cmd+shift+p")], context: []) == .none)
+        if case .command(let b) = r.resolve([stroke("cmd+shift+o")], context: []) { #expect(b.command == "show_command_palette") }
+        else { Issue.record("expected command") }
+        #expect(r.bindings(forCommand: "show_command_palette").map(\.description) == ["shift+cmd+o"])
+        // Every default of the command goes, whatever its `when`.
+        #expect(r.resolve([stroke("f12")], context: ["editorFocus"]) == .none)
+        #expect(r.resolve([stroke("cmd+alt+down")], context: ["editorFocus"]) == .none)
+        #expect(r.bindings(forCommand: "goto_definition").map(\.description) == ["cmd+b"])
+        // Other commands keep their defaults.
+        #expect(r.bindings(forCommand: "find_under_expand").count == 1)
+    }
+
+    @Test func keepingADefaultMeansListingItAgain() {
+        let user = [
+            Keybinding(keys: "cmd+shift+p", command: "show_command_palette"),
+            Keybinding(keys: "cmd+shift+o", command: "show_command_palette"),
+        ]
+        let r = KeymapResolver(defaults: Self.defaults, user: user)
+        #expect(r.bindings(forCommand: "show_command_palette").map(\.description) == ["shift+cmd+o", "shift+cmd+p"])
+    }
+
+    /// A user binding whose keys don't parse doesn't take the command's default away.
+    @Test func invalidUserBindingKeepsTheDefault() {
+        let r = KeymapResolver(defaults: Self.defaults, user: [Keybinding(keys: "not+a+key", command: "show_command_palette")])
+        #expect(r.bindings(forCommand: "show_command_palette").count == 1)
+        #expect(r.invalidBindings.map(\.keys) == ["not+a+key"])
+    }
+
     @Test func keybindingJSONArgsCoerced() throws {
         let text = """
         [
@@ -413,5 +452,20 @@ import Testing
         try Data("[ { ".utf8).write(to: url, options: .atomic)
         #expect(await waitUntil { store.loadError != nil })
         #expect(store.resolver.bindings(forCommand: "find_under_expand").isEmpty)
+    }
+
+    @Test func shortcutLabelsFollowTheUserKeymap() async throws {
+        let url = try tempFile("keymap.json")
+        let store = KeymapStore(fileURL: url, defaults: KeymapResolverTests.defaults + [Keybinding(keys: "cmd+o", command: "open")])
+        #expect(store.shortcut(for: "show_command_palette") == "⇧⌘P")
+        #expect(store.help("Command palette", "show_command_palette") == "Command palette (⇧⌘P)")
+        #expect(store.noFolderMessage == "No folder open. Open one (⌘O)")
+
+        try Data(#"[ { "keys": "cmd+shift+o", "command": "show_command_palette" }, { "keys": "cmd+o", "command": "-open" } ]"#.utf8)
+            .write(to: url, options: .atomic)
+        #expect(await waitUntil { store.shortcut(for: "show_command_palette") == "⇧⌘O" })
+        #expect(store.shortcut(for: "open") == nil)
+        #expect(store.help("Open", "open") == "Open")
+        #expect(store.noFolderMessage == "No folder open")
     }
 }

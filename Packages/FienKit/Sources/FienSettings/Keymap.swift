@@ -322,6 +322,8 @@ public struct KeymapResolver: Sendable {
     public let invalidBindings: [Keybinding]
 
     /// `user` entries override `defaults`:
+    /// - a user binding for a command replaces all of that command's default bindings (to keep
+    ///   a default shortcut as well, list it in the user keymap too);
     /// - an entry with the same keys and `when` replaces the earlier one;
     /// - an entry whose command is `""` removes earlier bindings with the same keys (and the same
     ///   `when`, if it specifies one);
@@ -330,7 +332,11 @@ public struct KeymapResolver: Sendable {
     public init(defaults: [Keybinding], user: [Keybinding] = []) {
         var list: [Entry] = []
         var invalid: [Keybinding] = []
-        for b in defaults + user {
+        // Commands the user has rebound; only valid bindings count, so a typo in keymap.json
+        // doesn't leave a command with no shortcut at all.
+        let rebound = Set(user.filter { !$0.command.isEmpty && !$0.command.hasPrefix("-") && KeySequence.parse($0.keys) != nil }
+            .map(\.command))
+        for b in defaults.filter({ !rebound.contains($0.command) }) + user {
             guard let seq = KeySequence.parse(b.keys) else { invalid.append(b); continue }
             let when = Self.normalizedWhen(b.when)
             if b.command.isEmpty || b.command.hasPrefix("-") {
