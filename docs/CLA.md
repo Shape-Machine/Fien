@@ -25,4 +25,4 @@ The first time you contribute, add this line to your pull request description:
 
 > I have read the Fien CLA (docs/CLA.md, version 1.0) and agree to its terms for all my contributions.
 
-Questions go to &lt;contact&gt;.
+Questions go to [fien@shapemachine.xyz](mailto:fien@shapemachine.xyz).

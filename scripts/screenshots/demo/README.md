@@ -1,7 +1,7 @@
 
 # Ledger
 
-A tiny **Swift** package for tracking a running balance. Entries are kept *sorted by date*, and totals are grouped by category.
+A tiny **Swift** package for a running balance, *sorted by date*.
 
 > Plain data, no persistence. Bring your own storage.
 

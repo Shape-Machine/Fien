@@ -189,7 +189,6 @@ public struct Settings: Sendable, Hashable {
     public static let builtInLanguageDefaults: [String: [String: JSONValue]] = {
         let twoSpaces: [String: JSONValue] = ["tab_size": .number(2)]
         var d: [String: [String: JSONValue]] = [
-            "markdown": ["word_wrap": .string("on")],
             "plaintext": ["word_wrap": .string("on")],
             "go": ["insert_spaces": .bool(false), "tab_size": .number(4)],
             "makefile": ["insert_spaces": .bool(false)],

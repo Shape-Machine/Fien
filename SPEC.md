@@ -29,7 +29,7 @@ Because the editor uses its own renderer, Fien also owns: IME and marked text (`
 - Code folding (Tree-sitter driven). **No minimap.**
 - Auto-indent, bracket matching and auto-close, comment toggle, line move and duplicate.
 - Unlimited undo and redo, grouped sensibly.
-- Soft wrap set per file type (on for .md and .txt, off for code).
+- Soft wrap set per file type (on for .txt, off for code and Markdown).
 - Encodings and line endings detected and preserved.
 
 ### Navigation

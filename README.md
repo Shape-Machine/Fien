@@ -61,6 +61,6 @@ Settings live in `~/Library/Application Support/Fien/settings.json`. Open the fi
 
 ## License
 
-Free for personal and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use, including use at work for a business, needs a separate license: ask at &lt;contact&gt;.
+Free for personal and other noncommercial use under the [PolyForm Noncommercial License 1.0.0](LICENSE). Commercial use, including use at work for a business, needs a separate license: ask at [fien@shapemachine.xyz](mailto:fien@shapemachine.xyz).
 
 Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).

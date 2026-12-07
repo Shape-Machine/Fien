@@ -117,7 +117,7 @@ import Testing
 @Suite struct LanguageOverrideTests {
     @Test func builtInLanguageDefaults() {
         let s = Settings()
-        #expect(s.resolved(forLanguage: "markdown").wordWrap == .on)
+        #expect(s.resolved(forLanguage: "markdown").wordWrap == .off)   // Markdown follows the global default
         #expect(s.resolved(forLanguage: "plaintext").wordWrap == .on)
         #expect(s.resolved(forLanguage: "go").insertSpaces == false)
         #expect(s.resolved(forLanguage: "makefile").insertSpaces == false)
