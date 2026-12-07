@@ -1,17 +1,19 @@
 ---
 name: fien-release
-description: Cut a Fien release. Bumps the version, refreshes the README screenshots, builds the release DMG, commits and creates the git tag. Use when asked to release, ship, tag or package Fien, make a DMG, or refresh the README screenshots.
+description: Cut a Fien release. Bumps the version, refreshes the README screenshots, builds the release DMG, commits, tags, pushes and publishes a GitHub release. Use when asked to release, ship, tag or package Fien, make a DMG, or refresh the README screenshots.
 ---
 
 # fien-release
 
-Cuts a Fien release from the repository root (`/Users/sri/Work/ShapeMachine/Fien`). All text written here follows [docs/VOICE.md](../../../docs/VOICE.md): the release notes, commit message and README.
+Cuts a Fien release from the repository root. All text written here follows [docs/VOICE.md](../../../docs/VOICE.md): the release notes, commit message and README.
 
-Ask the user with AskUserQuestion when a step below says to ask. Don't skip a check, and don't push or publish anything unless the user asks.
+Ask the user with AskUserQuestion when a step below says to ask. Don't skip a check. Running this skill is the user's go-ahead to push to `origin` and publish the GitHub release in step 8, but stop and ask if anything there looks wrong (no `origin`, a tag that already exists on GitHub, `gh` not signed in).
 
 ## 1. Check the starting state
 
 - Run `git status --short`. If anything is uncommitted, stop and ask whether to commit it first or release without it.
+- Run `git fetch origin` and check `git status -sb`: the branch must be `main` and not behind `origin/main`.
+- Run `gh auth status` and `gh repo view --json nameWithOwner,visibility`, and note whether the repository is public.
 - Run `git tag --sort=-v:refname | head -1` for the last release tag (none yet means this is the first release).
 - Read the current version from `project.yml`: `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`.
 
@@ -75,7 +77,7 @@ git tag -a v<version> -m "Fien <version>" -m "<release notes>"
 
 ## 7. Build the DMG
 
-Build from the tagged commit, so the DMG matches the tag.
+Build from the tagged commit, so the DMG matches the tag. The DMG link in the README's Install section points to the GitHub releases page, so it needs no edit per release.
 
 - **Developer ID available** (`FIEN_TEAM_ID` and `FIEN_NOTARY_PROFILE` set, or the user gives them):
   ```sh
@@ -90,14 +92,26 @@ Build from the tagged commit, so the DMG matches the tag.
 
 The output is `build/release/Fien-<version>.dmg` and `.zip`, plus their SHA-256 sums.
 
-## 8. Report
+## 8. Push and publish on GitHub
+
+```sh
+git push origin main
+git push origin v<version>
+gh release create v<version> build/release/Fien-<version>.dmg build/release/Fien-<version>.zip \
+  --title "Fien <version>" --notes-file build/release/NOTES.md --verify-tag
+```
+
+- An **ad-hoc** DMG goes up with `--prerelease`. Add this line to the end of the notes: `Not notarized: open Fien with right-click ▸ Open the first time.`
+- Append the SHA-256 sums to the notes before publishing, as a short `Checksums` section.
+- Afterwards, run `gh release view v<version> --json url,assets` and confirm that both assets were uploaded.
+
+## 9. Report
 
 Tell the user:
 
 - the version and tag;
+- the GitHub release URL;
 - the DMG and zip paths, with their SHA-256 sums;
 - whether the DMG is notarized or ad-hoc;
 - which screenshots changed;
 - the release notes.
-
-Pushing the commit and tag, and uploading the DMG, are left to the user unless they ask. The repository may have no remote.

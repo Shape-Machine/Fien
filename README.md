@@ -29,7 +29,7 @@ A fast, native code editor for macOS. Plain text and code, no AI.
 
 Requires macOS 26 or later.
 
-Download `Fien-<version>.dmg`, open it, and drag Fien to Applications.
+Download `Fien-<version>.dmg` from [Releases](https://github.com/Shape-Machine/Fien/releases), open it, and drag Fien to Applications.
 
 Latest release: 0.1.0
 
