@@ -384,7 +384,8 @@ extension WorkspaceWindowController {
         let s = workspace.settings
         let cwd = directory ?? workspace.activeDocument?.url.flatMap { workspace.folder(containing: $0)?.url } ?? workspace.rootURL
             ?? workspace.activeDocument?.url?.deletingLastPathComponent()
-        let t = TerminalSession(shell: s.terminalShell, workingDirectory: cwd, fontSize: CGFloat(s.terminalFontSize))
+        let t = TerminalSession(shell: s.terminalShell, workingDirectory: cwd, fontFamily: s.effectiveTerminalFontFamily,
+                                fontSize: CGFloat(s.terminalFontSize))
         applyTerminalTheme(t)
         let doc = workspace.openTerminalTab()
         terminalSessions[doc.id] = t

@@ -5,6 +5,8 @@ import FienTheme
 struct GeneralPane: View {
     let model: PreferencesModel
 
+    @State private var fonts: [FontLists.FontChoice] = FontLists.ready?.fixedPitch ?? []
+
     var body: some View {
         let store = model.settings
         let s = store.settings
@@ -34,6 +36,16 @@ struct GeneralPane: View {
                     CommitTextField(title: "Shell", value: s.terminalShell, prompt: "Default ($SHELL)") {
                         store.update(\.terminalShell, $0.trimmingCharacters(in: .whitespacesAndNewlines))
                     }
+                    Picker("Font", selection: store.binding(\.terminalFontFamily)) {
+                        Text("Same as editor").tag("")
+                        if !s.terminalFontFamily.isEmpty, !fonts.contains(where: { $0.postScriptName == s.terminalFontFamily }) {
+                            Text(s.terminalFontFamily).tag(s.terminalFontFamily)
+                        }
+                        Divider()
+                        ForEach(fonts, id: \.postScriptName) { f in
+                            Text(f.displayName).tag(f.postScriptName)
+                        }
+                    }
                     NumberRow(title: "Font size", value: store.binding(\.terminalFontSize), range: 6...48)
                 }
                 Section {
@@ -48,5 +60,6 @@ struct GeneralPane: View {
             }
             .formStyle(.grouped)
         }
+        .task { if fonts.isEmpty { fonts = await FontLists.load().fixedPitch } }
     }
 }

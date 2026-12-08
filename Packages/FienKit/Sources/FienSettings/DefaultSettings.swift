@@ -115,6 +115,8 @@ extension Settings {
       "terminal_shell": "",
       // Terminal font size in points.
       "terminal_font_size": 12,
+      // Terminal font family. "" uses the editor's font_family.
+      "terminal_font_family": "",
 
       // ── Limits ───────────────────────────────────────────────────────────
       // Files larger than this (MB) open without syntax highlighting or soft wrap.

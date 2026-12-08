@@ -458,7 +458,8 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
             if let d, wordWrapOverride[d.id] != nil { st.wordWrap = wordWrapOverride[d.id]! }
             if v.style != st { v.style = st }
         }
-        for t in terminals { t.setFontSize(CGFloat(workspace.settings.terminalFontSize)) }
+        let s = workspace.settings
+        for t in terminals { t.setFont(family: s.effectiveTerminalFontFamily, size: CGFloat(s.terminalFontSize)) }
         workspace.lsp.applyOverrides()
     }
 

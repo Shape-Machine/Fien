@@ -13,7 +13,7 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate, 
     private let shell: String
     private let cwd: URL?
 
-    public init(shell: String = "", workingDirectory: URL?, fontSize: CGFloat = 12) {
+    public init(shell: String = "", workingDirectory: URL?, fontFamily: String = "", fontSize: CGFloat = 12) {
         let sh = shell.isEmpty ? (ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh") : shell
         self.shell = sh
         self.cwd = workingDirectory
@@ -21,7 +21,7 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate, 
         view = FienTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 240))
         super.init()
         view.processDelegate = self
-        view.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        view.font = Self.font(family: fontFamily, size: fontSize)
         view.optionAsMetaKey = true
     }
 
@@ -46,8 +46,15 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate, 
         view.selectedTextBackgroundColor = selection
     }
 
-    public func setFontSize(_ size: CGFloat) {
-        view.font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+    /// The font for a family's PostScript name: "" or an unknown name gives the system monospaced font.
+    public static func font(family: String, size: CGFloat) -> NSFont {
+        (family.isEmpty ? nil : NSFont(name: family, size: size)) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+
+    /// Changes the font, if it differs (setting it redraws and reflows the terminal).
+    public func setFont(family: String, size: CGFloat) {
+        let f = Self.font(family: family, size: size)
+        if view.font.fontName != f.fontName || view.font.pointSize != f.pointSize { view.font = f }
     }
 
     /// Types text into the shell (e.g. "Run file" commands).

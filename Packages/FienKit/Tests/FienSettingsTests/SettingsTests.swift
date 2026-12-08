@@ -107,6 +107,15 @@ import Testing
         #expect(t == Settings())
     }
 
+    @Test func terminalFontFollowsTheEditorUnlessSet() throws {
+        let follows = try Settings.parse(Data(#"{ "font_family": "Menlo-Regular" }"#.utf8))
+        #expect(follows.terminalFontFamily == "")
+        #expect(follows.effectiveTerminalFontFamily == "Menlo-Regular")
+        let own = try Settings.parse(Data(#"{ "font_family": "Menlo-Regular", "terminal_font_family": "Monaco" }"#.utf8))
+        #expect(own.effectiveTerminalFontFamily == "Monaco")
+        #expect(Settings().effectiveTerminalFontFamily == "")
+    }
+
     @Test func jsonKeyForKeyPath() {
         #expect(Settings.jsonKey(for: \Settings.fontSize) == "font_size")
         #expect(Settings.jsonKey(for: \Settings.ensureNewlineAtEOF) == "ensure_newline_at_eof")

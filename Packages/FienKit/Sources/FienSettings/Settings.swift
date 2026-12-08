@@ -105,6 +105,9 @@ public struct Settings: Sendable, Hashable {
     // Terminal
     public var terminalShell: String = ""       // "" = $SHELL
     public var terminalFontSize: Double = 12
+    public var terminalFontFamily: String = ""  // "" = the editor's font_family
+    /// The font family terminals draw in: `terminal_font_family`, else the editor's `font_family`.
+    public var effectiveTerminalFontFamily: String { terminalFontFamily.isEmpty ? fontFamily : terminalFontFamily }
     // Limits
     public var largeFileThresholdMB: Double = 50
     public var syntaxMaxFileMB: Double = 20
@@ -268,6 +271,7 @@ public struct Settings: Sendable, Hashable {
         field("markdown_live_preview", \.markdownLivePreview),
         field("terminal_shell", \.terminalShell),
         field("terminal_font_size", \.terminalFontSize),
+        field("terminal_font_family", \.terminalFontFamily),
         field("large_file_threshold_mb", \.largeFileThresholdMB),
         field("syntax_max_file_mb", \.syntaxMaxFileMB),
         field("lsp_max_file_mb", \.lspMaxFileMB),
