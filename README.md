@@ -31,7 +31,7 @@ Requires macOS 26 or later.
 
 Download `Fien-<version>.dmg` from [Releases](https://github.com/Shape-Machine/Fien/releases), open it, and drag Fien to Applications.
 
-Latest release: 0.1.1
+Latest release: 0.2.0
 
 ### Command-line tool
 
