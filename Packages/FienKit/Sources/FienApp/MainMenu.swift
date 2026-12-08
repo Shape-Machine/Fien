@@ -103,7 +103,7 @@ enum MainMenu {
             cmd("save"), cmd("save_as"), cmd("save_all"), cmd("revert_file"), sep(),
             cmd("reopen_with_encoding"), cmd("set_line_endings"), sep(),
             cmd("reveal_in_finder"), cmd("reveal_in_side_bar"), cmd("copy_path"), cmd("copy_relative_path"), sep(),
-            cmd("close_tab"), cmd("close_other_tabs"), cmd("close_all_tabs"), cmd("close_window"),
+            cmd("close_tab"), cmd("close_other_tabs"), cmd("close_all_tabs"), cmd("toggle_pin_tab"), cmd("close_window"),
         ]))
 
         // Edit

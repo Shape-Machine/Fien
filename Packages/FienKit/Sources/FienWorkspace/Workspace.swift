@@ -31,9 +31,35 @@ public final class EditorGroup: Identifiable {
         mru.append(doc.id)
     }
 
+    // MARK: Pinning
+
+    /// Pinned tabs. They sit at the front of `tabs`, and the app won't close them.
+    public internal(set) var pinnedIDs: Set<UUID> = []
+
+    public func isPinned(_ doc: Document) -> Bool { pinnedIDs.contains(doc.id) }
+
+    /// How many tabs are pinned; they are `tabs[..<pinnedCount]`.
+    public var pinnedCount: Int { tabs.lazy.filter { self.pinnedIDs.contains($0.id) }.count }
+
+    /// Pins or unpins a tab. A pinned tab moves to the end of the pinned tabs; an unpinned one to
+    /// the start of the others.
+    public func setPinned(_ doc: Document, _ pinned: Bool) {
+        guard let i = tabs.firstIndex(where: { $0.id == doc.id }), isPinned(doc) != pinned else { return }
+        tabs.remove(at: i)
+        if pinned { pinnedIDs.insert(doc.id) } else { pinnedIDs.remove(doc.id) }
+        tabs.insert(doc, at: pinnedCount)
+    }
+
+    /// Where a tab can go when asked for `index`: pinned tabs stay among the pinned, others after them.
+    func allowedIndex(_ index: Int, pinned: Bool) -> Int {
+        let pc = pinnedCount
+        return pinned ? min(max(index, 0), pc) : min(max(index, pc), tabs.count)
+    }
+
     func remove(_ doc: Document) {
         guard let i = tabs.firstIndex(where: { $0.id == doc.id }) else { return }
         tabs.remove(at: i)
+        pinnedIDs.remove(doc.id)
         mru.removeAll { $0 == doc.id }
         if selectedID == doc.id {
             if let last = mru.last { selectedID = last } else if !tabs.isEmpty { selectedID = tabs[min(i, tabs.count - 1)].id } else { selectedID = nil }
@@ -392,9 +418,9 @@ public final class Workspace: Identifiable {
             applyInitialFolds(doc)
             // Replace a pristine untitled tab, like most editors. Add the file first: closing the
             // group's only tab would remove the group itself (and the file would land nowhere).
-            let pristine = group.tabs.count == 1 ? group.tabs.first.flatMap { $0.url == nil && !$0.isDirty && $0.editor.buffer.length == 0 ? $0 : nil } : nil
+            let pristine = group.tabs.count == 1 ? group.tabs.first.flatMap { $0.url == nil && !$0.isDirty && $0.editor.buffer.length == 0 && !group.isPinned($0) ? $0 : nil } : nil
             let insertAt = group.selected.flatMap { s in group.tabs.firstIndex { $0.id == s.id } }.map { $0 + 1 } ?? group.tabs.count
-            group.tabs.insert(doc, at: min(insertAt, group.tabs.count))
+            group.tabs.insert(doc, at: group.allowedIndex(insertAt, pinned: false))
             if let pristine { close(pristine, in: group, force: true) }
         }
         group.select(doc)
@@ -455,7 +481,7 @@ public final class Workspace: Identifiable {
         doc.kind = .diff
         doc.diff = spec
         let g = activeGroup
-        if let sel = g.selected, let i = g.tabs.firstIndex(where: { $0.id == sel.id }) { g.tabs.insert(doc, at: i + 1) } else { g.tabs.append(doc) }
+        if let sel = g.selected, let i = g.tabs.firstIndex(where: { $0.id == sel.id }) { g.tabs.insert(doc, at: g.allowedIndex(i + 1, pinned: false)) } else { g.tabs.append(doc) }
         g.select(doc)
         return doc
     }
@@ -474,7 +500,7 @@ public final class Workspace: Identifiable {
         let doc = Document.untitled(name: n == 1 ? "Terminal" : "Terminal \(n)", settings: settings, text: "")
         doc.kind = .terminal
         let g = activeGroup
-        if let sel = g.selected, let i = g.tabs.firstIndex(where: { $0.id == sel.id }) { g.tabs.insert(doc, at: i + 1) } else { g.tabs.append(doc) }
+        if let sel = g.selected, let i = g.tabs.firstIndex(where: { $0.id == sel.id }) { g.tabs.insert(doc, at: g.allowedIndex(i + 1, pinned: false)) } else { g.tabs.append(doc) }
         g.select(doc)
         return doc
     }
@@ -540,14 +566,16 @@ public final class Workspace: Identifiable {
 
     public func moveTab(_ doc: Document, from: EditorGroup, to: EditorGroup, at index: Int? = nil) {
         guard from.id != to.id || index != nil else { return }
+        let pinned = from.isPinned(doc)
         if from.id == to.id, let i = from.tabs.firstIndex(where: { $0.id == doc.id }) {
             from.tabs.remove(at: i)
-            from.tabs.insert(doc, at: min(index ?? from.tabs.count, from.tabs.count))
+            from.tabs.insert(doc, at: from.allowedIndex(index ?? from.tabs.count, pinned: pinned))
             return
         }
         from.remove(doc)
         if !to.tabs.contains(where: { $0.id == doc.id }) {
-            to.tabs.insert(doc, at: min(index ?? to.tabs.count, to.tabs.count))
+            if pinned { to.pinnedIDs.insert(doc.id) }
+            to.tabs.insert(doc, at: to.allowedIndex(index ?? to.tabs.count, pinned: pinned))
         }
         to.select(doc)
         if from.tabs.isEmpty, groups.count > 1, let i = groups.firstIndex(where: { $0.id == from.id }) { groups.remove(at: i) }

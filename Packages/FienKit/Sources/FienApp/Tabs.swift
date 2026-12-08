@@ -56,17 +56,18 @@ struct TabActions {
         if d.id == controller.workspace.activeDocument?.id { controller.focusEditor() }
     }
 
+    func togglePin(_ d: Document) { controller.togglePin(d, in: group) }
+
     @ViewBuilder
     func menu(for d: Document) -> some View {
-        if d.kind == .terminal {
-            Button("Rename…") { beginRename(d) }
-            Divider()
-        }
-        Button("Close") { close(d) }
-        Button("Close others") { for o in group.tabs where o.id != d.id { guard close(o) else { break } } }  // stop on Cancel
+        Button(group.isPinned(d) ? "Unpin" : "Pin") { togglePin(d) }
+        if d.kind == .terminal { Button("Rename…") { beginRename(d) } }
+        Divider()
+        Button("Close") { close(d) }.disabled(group.isPinned(d))
+        Button("Close others") { for o in group.tabs where o.id != d.id && !group.isPinned(o) { guard close(o) else { break } } }  // stop on Cancel
         Button("Close tabs after") {
             if let i = group.tabs.firstIndex(where: { $0.id == d.id }) {
-                for o in group.tabs.suffix(from: i + 1) { guard close(o) else { break } }
+                for o in group.tabs.suffix(from: i + 1) where !group.isPinned(o) { guard close(o) else { break } }
             }
         }
         Divider()
@@ -150,12 +151,22 @@ private struct TabCloseMark: View {
     let doc: Document
     let hovering: Bool
     let isSelected: Bool
+    let isPinned: Bool
     let colors: ThemeColors
     let close: () -> Void
+    let unpin: () -> Void
 
     var body: some View {
         ZStack {
-            if doc.isDirty && !hovering {
+            if isPinned && !(doc.isDirty && !hovering) {
+                Button(action: unpin) {
+                    Image(systemName: "pin.fill").font(.ui(9)).rotationEffect(.degrees(45))
+                        .frame(width: 16, height: 16).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(colors.secondary)
+                .help("Unpin")
+            } else if doc.isDirty && !hovering {
                 Circle().fill(colors.foreground.opacity(0.7)).frame(width: 7, height: 7)
             } else if hovering || isSelected {
                 Button(action: close) {
@@ -245,7 +256,8 @@ private struct HorizontalTabItem: View {
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(isSelected ? colors.activeTabForeground : colors.inactiveTabForeground)
             }
-            TabCloseMark(doc: doc, hovering: hovering, isSelected: isSelected, colors: colors, close: close)
+            TabCloseMark(doc: doc, hovering: hovering, isSelected: isSelected, isPinned: actions.group.isPinned(doc),
+                         colors: colors, close: close, unpin: { actions.togglePin(doc) })
         }
         .padding(.leading, 10)
         .padding(.trailing, 5)
@@ -407,7 +419,8 @@ private struct VerticalTabItem: View {
                 }
             }
             Spacer(minLength: 0)
-            TabCloseMark(doc: doc, hovering: hovering, isSelected: isSelected, colors: colors, close: close)
+            TabCloseMark(doc: doc, hovering: hovering, isSelected: isSelected, isPinned: actions.group.isPinned(doc),
+                         colors: colors, close: close, unpin: { actions.togglePin(doc) })
         }
         .padding(.leading, 10)
         .padding(.trailing, 6)

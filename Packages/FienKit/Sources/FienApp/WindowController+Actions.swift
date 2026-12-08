@@ -199,11 +199,26 @@ extension WorkspaceWindowController {
         if saved > 0 { showStatus(saved == 1 ? "Saved \(dirty.first { !$0.isDirty }?.displayName ?? "1 file")" : "Saved \(saved) files") }
     }
 
+    // MARK: Pinning
+
+    func togglePin(_ doc: Document, in group: EditorGroup) {
+        let pin = !group.isPinned(doc)
+        group.setPinned(doc, pin)
+        showStatus(pin ? "Pinned \(doc.displayName)" : "Unpinned \(doc.displayName)")
+        app.scheduleSessionSave()
+    }
+
     // MARK: Closing
 
-    /// Returns false if the user cancelled (callers closing several tabs must stop then).
+    /// Returns false if the user cancelled or the tab is pinned (callers closing several tabs must
+    /// stop then, and skip pinned tabs themselves). `evenIfPinned` is for tabs whose content is gone,
+    /// such as a terminal whose shell exited.
     @discardableResult
-    func closeTab(_ doc: Document, in group: EditorGroup) -> Bool {
+    func closeTab(_ doc: Document, in group: EditorGroup, evenIfPinned: Bool = false) -> Bool {
+        if group.isPinned(doc) && !evenIfPinned {
+            showStatus("\(doc.displayName) is pinned. Unpin it to close it.")
+            return false
+        }
         let elsewhere = workspace.groups.contains { $0.id != group.id && $0.tabs.contains { $0.id == doc.id } }
         if !elsewhere, let t = terminalSessions[doc.id], !Self.confirmTerminateRunningJobs([t]) { return false }
         if doc.isDirty && !elsewhere {
@@ -376,7 +391,7 @@ extension WorkspaceWindowController {
         t.onTitleChange = { [weak self] _ in self?.ui.terminalRevision += 1 }
         t.onExit = { [weak self] _ in
             guard let self, let g = self.workspace.groups.first(where: { $0.tabs.contains { $0.id == doc.id } }) else { return }
-            self.closeTab(doc, in: g)
+            self.closeTab(doc, in: g, evenIfPinned: true)
         }
         ui.terminalRevision += 1
         t.start()

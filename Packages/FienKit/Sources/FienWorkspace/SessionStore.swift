@@ -17,6 +17,8 @@ public struct SessionState: Codable, Sendable {
         public var languageID: String?
         /// The tab's folds when they differ from what `fold_on_open` would produce (absent in older sessions).
         public var folds: RememberedFolds?
+        /// Pinned in its group (absent in older sessions and for unpinned tabs).
+        public var pinned: Bool?
     }
     public struct Group: Codable, Sendable {
         public var tabs: [Tab]
@@ -155,7 +157,8 @@ public final class SessionStore {
                 let sel = d.editor.selections.primary
                 return SessionState.Tab(documentID: d.id, path: d.url?.path, untitledName: d.url == nil ? d.untitledName : nil,
                                         hasBackup: dirty, selectionAnchor: sel.anchor, selectionHead: sel.head,
-                                        topLine: d.topLine, languageID: d.language.id, folds: ws.foldsToRemember(d))
+                                        topLine: d.topLine, languageID: d.language.id, folds: ws.foldsToRemember(d),
+                                        pinned: g.isPinned(d) ? true : nil)
             }
             let sel = g.selected.flatMap { s in tabs.firstIndex { $0.documentID == s.id } }
             return SessionState.Group(tabs: tabs, selectedIndex: sel)
@@ -185,6 +188,7 @@ public final class SessionStore {
             for (ti, t) in g.tabs.enumerated() {
                 if let existing = ws.allDocuments.first(where: { $0.id == t.documentID }) {
                     ws.groups[gi].tabs.append(existing)
+                    if t.pinned == true { ws.groups[gi].setPinned(existing, true) }
                     if g.selectedIndex == ti { ws.groups[gi].select(existing) }
                     continue
                 }
@@ -217,6 +221,7 @@ public final class SessionStore {
                     ws.applyInitialFolds(doc)
                 }
                 ws.adopt(doc, inGroup: gi, select: g.selectedIndex == ti)
+                if t.pinned == true { ws.groups[gi].setPinned(doc, true) }
             }
         }
         if let saved = w.layout { ws.storedLayout = saved.node(ids: ws.groups.map(\.id)) }

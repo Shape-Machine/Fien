@@ -15,6 +15,7 @@ enum DefaultKeymap {
         k("cmd+shift+s", "save_as")
         k("cmd+alt+s", "save_all")
         k("cmd+w", "close_tab")
+        k("cmd+k shift+enter", "toggle_pin_tab")
         k("cmd+shift+w", "close_window")
         k("cmd+shift+t", "reopen_closed_tab")
         k("cmd+,", "show_preferences")

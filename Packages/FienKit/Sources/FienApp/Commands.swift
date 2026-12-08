@@ -104,11 +104,15 @@ enum Commands {
         r.add("close_other_tabs", "Close other tabs", "File") { ctx in
             guard let w = ctx.window, let cur = w.workspace.activeDocument else { return }
             let g = w.workspace.activeGroup
-            for d in g.tabs where d.id != cur.id { guard w.closeTab(d, in: g) else { break } }  // stop on Cancel
+            for d in g.tabs where d.id != cur.id && !g.isPinned(d) { guard w.closeTab(d, in: g) else { break } }  // stop on Cancel
         }
         r.add("close_all_tabs", "Close all tabs", "File") { ctx in
             guard let w = ctx.window else { return }
-            outer: for g in w.workspace.groups { for d in g.tabs { guard w.closeTab(d, in: g) else { break outer } } }  // stop on Cancel
+            outer: for g in w.workspace.groups { for d in g.tabs where !g.isPinned(d) { guard w.closeTab(d, in: g) else { break outer } } }  // stop on Cancel
+        }
+        r.add("toggle_pin_tab", "Pin or unpin tab", "File", enabled: { $0.window?.workspace.activeDocument != nil }) { ctx in
+            guard let w = ctx.window, let d = w.workspace.activeDocument else { return }
+            w.togglePin(d, in: w.workspace.activeGroup)
         }
         r.add("close_window", "Close window", "File") { _ in NSApp.keyWindow?.performClose(nil) }
         r.add("reopen_closed_tab", "Reopen closed tab", "File") { ctx in
