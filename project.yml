@@ -12,8 +12,8 @@ settings:
     SWIFT_VERSION: "6.0"
     MACOSX_DEPLOYMENT_TARGET: "26.0"
     # Single source of truth for the app version (Info.plist reads these).
-    MARKETING_VERSION: "0.2.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "5"
     # Signing: ad-hoc by default so local builds need no certificate. Release/notarized builds
     # override these on the xcodebuild command line from environment variables — see
     # scripts/release.sh (FIEN_TEAM_ID, FIEN_SIGN_IDENTITY) and scripts/build.sh.
