@@ -394,3 +394,29 @@ public struct KeymapResolver: Sendable {
     /// All effective bindings in definition order.
     public var allBindings: [Keybinding] { entries.map(\.binding) }
 }
+
+/// Which keys a focused terminal gives to Fien. Shells and terminal programs rely on Control and
+/// Option keys (⌃R, ⌃G, ⌥B…), so only these reach Fien's keymap:
+/// - keys with Command (⌘W, ⌘P, the ⌘K chords);
+/// - bindings whose `when` names `terminalFocus` (a user's way to claim any key);
+/// - a few commands for leaving a terminal: ⌃Tab, ⌃⇧Tab and ⌃`.
+/// Everything else goes to the shell. To give a key back to the shell, unbind it with `-command`.
+public enum TerminalKeys {
+    public static let context = "terminalFocus"
+
+    /// Commands that keep their non-Command keys inside a terminal.
+    public static let leaveCommands: Set<String> = ["next_tab_mru", "prev_tab_mru", "toggle_terminal"]
+
+    /// True if Fien runs `binding` for a key sequence starting with `first` while a terminal has focus.
+    public static func fienHandles(first: KeyStroke, binding: Keybinding) -> Bool {
+        first.command || namesTerminal(binding.when) || leaveCommands.contains(binding.command)
+    }
+
+    /// True if `first` may start a chord in a terminal (the chord's bindings are checked when it ends).
+    public static func mayStartChord(_ first: KeyStroke) -> Bool { first.command }
+
+    static func namesTerminal(_ when: String?) -> Bool {
+        guard let when else { return false }
+        return WhenExpression.tokenize(when).contains(.ident(context))
+    }
+}

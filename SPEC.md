@@ -58,6 +58,7 @@ Because the editor uses its own renderer, Fien also owns: IME and marked text (`
 
 ### Terminal
 - Built-in terminal panel (e.g. SwiftTerm), opening at the project root.
+- In a terminal, ⌘ shortcuts (chords included) go to Fien; Control and Option keys go to the shell, except ⌃Tab, ⌃⇧Tab and ⌃`. A binding whose `when` names `terminalFocus` claims its key.
 
 ### Notes / Markdown
 - Markdown highlighting in the editor.

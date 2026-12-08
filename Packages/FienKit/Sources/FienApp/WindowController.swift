@@ -67,6 +67,7 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
     private var completions: [String: CompletionController] = [:]
     private var viewObservers: [String: [UUID]] = [:]
     private var pendingStrokes: [KeyStroke] = []
+    private var keyMonitor: Any?
     private var findMatches: [Range<Int>] = []
     private var currentFindMatch: Range<Int>?
     private var wordHighlights: [String: [Range<Int>]] = [:]
@@ -126,6 +127,13 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
             return a.runModal() == .alertSecondButtonReturn
         }
         updateTitle()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            let used = MainActor.assumeIsolated { () -> Bool in
+                guard let self else { return false }
+                return self.routeKey(e) == nil
+            }
+            return used ? nil : e
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -427,6 +435,58 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
         }
     }
 
+    /// Runs the keymap for focused views other than code editors: terminals, diffs, the sidebar.
+    /// Code editors run it themselves (`handleKey(_:in:)`); text fields keep all their keys.
+    /// Returns nil when the key was used.
+    private func routeKey(_ event: NSEvent) -> NSEvent? {
+        guard let w = window, event.window === w, w.isKeyWindow else { return event }
+        let responder = w.firstResponder
+        if responder is EditorView || responder is NSText { return event }
+        let terminal = (responder as? NSView).flatMap { v in terminals.first { v === $0.view || v.isDescendant(of: $0.view) } }
+        guard let stroke = Self.stroke(for: event) else { return event }
+        // Typing, arrows, Return and Escape belong to the focused view (function keys too, in a terminal).
+        let isFunctionKey = stroke.key.count > 1 && stroke.key.hasPrefix("f") && Int(stroke.key.dropFirst()) != nil
+        if pendingStrokes.isEmpty && !stroke.command && !stroke.control && !stroke.option && (terminal != nil || !isFunctionKey) {
+            return event
+        }
+        var context: Set<String> = terminal != nil ? [TerminalKeys.context] : []
+        if ui.panel != nil { context.insert("panelVisible") }
+        let first = pendingStrokes.first ?? stroke
+        let seq = pendingStrokes + [stroke]
+
+        /// The key goes to the terminal's program. Control keys are delivered directly, so a menu
+        /// item with the same shortcut (⌃G) can't take them.
+        func toTerminal() -> NSEvent? {
+            guard let terminal, !stroke.command else { return event }
+            if stroke.control { terminal.view.keyDown(with: event); return nil }
+            return event
+        }
+
+        switch app.keymap.resolver.resolve(seq, context: context) {
+        case .command(let b):
+            pendingStrokes = []
+            ui.chordHint = nil
+            if terminal != nil, !TerminalKeys.fienHandles(first: first, binding: b) { return toTerminal() }
+            // A command with nothing to act on here (an editor command over a terminal) leaves the key alone.
+            guard app.commands.isEnabled(b.command, window: self) else { return seq.count > 1 ? nil : toTerminal() }
+            app.commands.run(b.command, args: b.args ?? [:], window: self)
+            return nil
+        case .prefix:
+            if terminal != nil, !TerminalKeys.mayStartChord(first) { return toTerminal() }
+            pendingStrokes = seq
+            ui.chordHint = KeySequence(seq).displayString + " pressed, waiting for the next key…"
+            return nil
+        case .none:
+            if !pendingStrokes.isEmpty {
+                pendingStrokes = []
+                ui.chordHint = nil
+                NSSound.beep()
+                return nil
+            }
+            return toTerminal()
+        }
+    }
+
     func escapePressed() -> Bool {
         var consumed = false
         for c in completions.values where c.isVisible { c.hide(); consumed = true }
@@ -505,6 +565,7 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
     }
 
     public func windowWillClose(_ notification: Notification) {
+        if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
         for w in waiters { w.done() }
         waiters = []
         for t in terminals {

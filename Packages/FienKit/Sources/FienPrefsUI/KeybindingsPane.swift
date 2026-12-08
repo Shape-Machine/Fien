@@ -52,7 +52,7 @@ struct KeybindingsPane: View {
 
     private var caption: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("To change a binding, add an entry to keymap.json. It replaces the command’s default shortcuts. Prefix a command with “-” to remove a default binding.")
+            Text("To change a binding, add an entry to keymap.json. It replaces the command’s default shortcuts. Prefix a command with “-” to remove a default binding. In a terminal, only ⌘ shortcuts reach Fien; a binding whose when is terminalFocus claims another key.")
                 .font(.ui(.caption))
                 .foregroundStyle(.secondary)
             Text(#"{ "keys": "cmd+shift+d", "command": "duplicate_line", "when": "editorFocus" }"#)

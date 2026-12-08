@@ -16,7 +16,8 @@ public final class KeymapStore {
 
     public static let userFileTemplate = #"""
     // Fien key bindings. An entry here replaces the command's default shortcuts; list a
-    // default too if you want to keep it.
+    // default too if you want to keep it. In a terminal, only keys with cmd reach Fien (plus
+    // ctrl+tab and ctrl+`); add "when": "terminalFocus" to an entry to claim another key there.
     //   { "keys": "cmd+shift+d", "command": "duplicate_line" },
     //   { "keys": "cmd+k cmd+u", "command": "upper_case", "when": "editorFocus" },
     //   { "keys": "cmd+d", "command": "-find_under_expand" }   // remove a default binding
