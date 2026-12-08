@@ -42,6 +42,8 @@ final class WindowUIState {
     var decorationRevision = 0
     var chordHint: String?
     var terminalRevision = 0
+    /// The terminal tab whose title is being edited in place.
+    var renamingTab: UUID?
 }
 
 @MainActor

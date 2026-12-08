@@ -303,6 +303,11 @@ enum Commands {
         r.add("focus_side_bar", "Focus sidebar", "View") { ctx in ctx.window?.ui.sidebarVisible = true; ctx.window?.ui.focusSidebarRequest += 1 }
         r.add("toggle_terminal", "Open terminal", "Terminal") { ctx in ctx.window?.openTerminal() }
         r.add("new_terminal", "New terminal", "Terminal") { ctx in ctx.window?.newTerminal() }
+        r.add("rename_terminal", "Rename terminal…", "Terminal",
+              enabled: { $0.window?.workspace.activeDocument?.kind == .terminal }) { ctx in
+            guard let w = ctx.window, let d = w.workspace.activeDocument, d.kind == .terminal else { return }
+            w.ui.renamingTab = d.id
+        }
         r.add("toggle_problems", "Toggle problems", "View") { ctx in ctx.window?.togglePanel(.problems) }
         r.add("toggle_search_panel", "Toggle find in files panel", "View") { ctx in ctx.window?.togglePanel(.search) }
         r.add("hide_panel", "Hide panel", "View") { ctx in ctx.window?.ui.panel = nil; ctx.window?.focusEditor() }

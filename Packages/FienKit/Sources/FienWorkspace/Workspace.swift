@@ -479,6 +479,16 @@ public final class Workspace: Identifiable {
         return doc
     }
 
+    /// Renames a terminal tab. Surrounding whitespace is trimmed; an empty name keeps the current one.
+    /// Returns whether the name changed.
+    @discardableResult
+    public func renameTerminal(_ doc: Document, to name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard doc.kind == .terminal, !name.isEmpty, name != doc.untitledName else { return false }
+        doc.untitledName = name
+        return true
+    }
+
     /// Adds an already constructed document (session restore).
     public func adopt(_ doc: Document, inGroup index: Int, select: Bool) {
         while groups.count <= index { groups.append(EditorGroup()) }

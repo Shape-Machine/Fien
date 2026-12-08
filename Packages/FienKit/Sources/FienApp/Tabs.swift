@@ -40,8 +40,28 @@ struct TabActions {
         return true
     }
 
+    /// Starts editing a terminal tab's title in place.
+    func beginRename(_ d: Document) {
+        guard d.kind == .terminal else { return }
+        controller.ui.renamingTab = d.id
+    }
+
+    func commitRename(_ d: Document, _ name: String) {
+        controller.workspace.renameTerminal(d, to: name)
+        endRename(d)
+    }
+
+    func endRename(_ d: Document) {
+        if controller.ui.renamingTab == d.id { controller.ui.renamingTab = nil }
+        if d.id == controller.workspace.activeDocument?.id { controller.focusEditor() }
+    }
+
     @ViewBuilder
     func menu(for d: Document) -> some View {
+        if d.kind == .terminal {
+            Button("Rename…") { beginRename(d) }
+            Divider()
+        }
         Button("Close") { close(d) }
         Button("Close others") { for o in group.tabs where o.id != d.id { guard close(o) else { break } } }  // stop on Cancel
         Button("Close tabs after") {
@@ -98,6 +118,33 @@ extension WorkspaceWindowController {
     }
 }
 
+/// The in-place editor for a terminal tab's title. Return or losing focus keeps the name; Escape
+/// drops the edit.
+private struct TabRenameField: View {
+    let doc: Document
+    let actions: TabActions
+    let colors: ThemeColors
+    @State private var text = ""
+    @State private var cancelled = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("", text: $text)
+            .textFieldStyle(.plain)
+            .font(.ui(12, weight: .medium))
+            .foregroundStyle(colors.activeTabForeground)
+            .frame(minWidth: 80, maxWidth: 180)
+            .fixedSize(horizontal: true, vertical: false)
+            .focused($focused)
+            .onAppear { text = doc.untitledName; focused = true }
+            .onSubmit { actions.commitRename(doc, text) }
+            .onExitCommand { cancelled = true; actions.endRename(doc) }
+            .onChange(of: focused) { _, now in
+                if !now && !cancelled { actions.commitRename(doc, text) }
+            }
+    }
+}
+
 /// Close button / dirty dot shared by both tab styles.
 private struct TabCloseMark: View {
     let doc: Document
@@ -150,6 +197,7 @@ struct TabBar: View {
             }
             ForEach(group.tabs) { d in
                 HorizontalTabItem(doc: d, isSelected: group.selected?.id == d.id, isActiveGroup: isActiveGroup,
+                                  isRenaming: controller.ui.renamingTab == d.id, actions: actions,
                                   colors: colors, edge: edge, select: { actions.select(d) }, close: { actions.close(d) })
                     .id(d.id)
                     .draggable(TabActions.dragID(group, d))
@@ -172,6 +220,8 @@ private struct HorizontalTabItem: View {
     let doc: Document
     let isSelected: Bool
     let isActiveGroup: Bool
+    let isRenaming: Bool
+    let actions: TabActions
     let colors: ThemeColors
     let edge: VerticalEdge
     let select: () -> Void
@@ -183,14 +233,18 @@ private struct HorizontalTabItem: View {
             if doc.kind != .text {
                 Image(systemName: doc.kind == .settings ? "gearshape" : doc.kind == .diff ? "plusminus" : "terminal").font(.ui(11)).foregroundStyle(colors.secondary)
             }
-            Text(doc.displayName)
-                .font(.ui(12, weight: isSelected ? .medium : .regular))
-                .italic(doc.url == nil && doc.kind == .text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: 180, alignment: .leading)
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(isSelected ? colors.activeTabForeground : colors.inactiveTabForeground)
+            if isRenaming {
+                TabRenameField(doc: doc, actions: actions, colors: colors)
+            } else {
+                Text(doc.displayName)
+                    .font(.ui(12, weight: isSelected ? .medium : .regular))
+                    .italic(doc.url == nil && doc.kind == .text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 180, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(isSelected ? colors.activeTabForeground : colors.inactiveTabForeground)
+            }
             TabCloseMark(doc: doc, hovering: hovering, isSelected: isSelected, colors: colors, close: close)
         }
         .padding(.leading, 10)
@@ -206,6 +260,7 @@ private struct HorizontalTabItem: View {
         .onHover { hovering = $0 }
         .help(doc.url?.path ?? doc.displayName)
         .simultaneousGesture(TapGesture().modifiers(.option).onEnded { close() })
+        .simultaneousGesture(TapGesture(count: 2).onEnded { actions.beginRename(doc) })
     }
 }
 
@@ -300,7 +355,8 @@ struct VerticalTabBar: View {
                         // Show the parent folder only when two open tabs share a name.
                         let showParent = (names[d.displayName]?.count ?? 0) > 1
                         VerticalTabItem(doc: d, isSelected: group.selected?.id == d.id, isActiveGroup: isActiveGroup,
-                                        showParent: showParent, colors: colors,
+                                        showParent: showParent, isRenaming: controller.ui.renamingTab == d.id,
+                                        actions: actions, colors: colors,
                                         select: { actions.select(d) }, close: { actions.close(d) })
                             .id(d.id)
                             .draggable(TabActions.dragID(group, d))
@@ -323,6 +379,8 @@ private struct VerticalTabItem: View {
     let isSelected: Bool
     let isActiveGroup: Bool
     let showParent: Bool
+    let isRenaming: Bool
+    let actions: TabActions
     let colors: ThemeColors
     let select: () -> Void
     let close: () -> Void
@@ -334,12 +392,16 @@ private struct VerticalTabItem: View {
                 Image(systemName: doc.kind == .settings ? "gearshape" : doc.kind == .diff ? "plusminus" : "terminal").font(.ui(11)).foregroundStyle(colors.secondary)
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text(doc.displayName)
-                    .font(.ui(12, weight: isSelected ? .medium : .regular))
-                    .italic(doc.url == nil && doc.kind == .text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .foregroundStyle(isSelected ? colors.activeTabForeground : colors.inactiveTabForeground)
+                if isRenaming {
+                    TabRenameField(doc: doc, actions: actions, colors: colors)
+                } else {
+                    Text(doc.displayName)
+                        .font(.ui(12, weight: isSelected ? .medium : .regular))
+                        .italic(doc.url == nil && doc.kind == .text)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(isSelected ? colors.activeTabForeground : colors.inactiveTabForeground)
+                }
                 if showParent, let parent = doc.url?.deletingLastPathComponent().lastPathComponent {
                     Text(parent).font(.ui(10)).foregroundStyle(colors.secondary.opacity(0.8)).lineLimit(1)
                 }
@@ -364,5 +426,6 @@ private struct VerticalTabItem: View {
         .onHover { hovering = $0 }
         .help(doc.url?.path ?? doc.displayName)
         .simultaneousGesture(TapGesture().modifiers(.option).onEnded { close() })
+        .simultaneousGesture(TapGesture(count: 2).onEnded { actions.beginRename(doc) })
     }
 }
