@@ -66,6 +66,10 @@ private struct RepoSection: View {
     @Binding var selection: String?
     let toggle: () -> Void
     @State private var hoveringHeader = false
+    /// Collapsed sections ("staged", "changes", "untracked") and folders ("<section>|<path>").
+    @State private var collapsedKeys: Set<String> = []
+    @AppStorage("fien.changes.style") private var styleRaw = ChangeOutline.Style.grouped.rawValue
+    private var style: ChangeOutline.Style { ChangeOutline.Style(rawValue: styleRaw) ?? .grouped }
 
     var body: some View {
         let snap = git.snapshot
@@ -109,23 +113,31 @@ private struct RepoSection: View {
                 }
                 if let snap {
                     let staged = snap.staged
-                    let unstaged = snap.unstaged
+                    let tracked = snap.changes.filter { $0.area == .unstaged || $0.area == .conflicted }
+                    let untracked = snap.changes.filter { $0.area == .untracked }
                     if !staged.isEmpty {
-                        groupHeader("Staged changes", staged.count) {
+                        groupHeader("staged", "Staged changes", staged.count) {
                             iconButton("minus", "Unstage all") { controller.unstage(staged, in: git) }
                         }
-                        ForEach(staged) { c in row(c) }
+                        outline("staged", staged)
                     }
-                    if !unstaged.isEmpty {
-                        groupHeader("Changes", unstaged.count) {
+                    if !tracked.isEmpty {
+                        groupHeader("changes", "Changes", tracked.count) {
                             iconButton("arrow.uturn.backward", "Discard all changes…") {
-                                controller.confirmDiscard(unstaged, in: git)
+                                controller.confirmDiscard(tracked, in: git)
                             }
                             iconButton("plus", "Stage all") {
-                                controller.stage(unstaged.filter { $0.area != .conflicted }, in: git)
+                                controller.stage(tracked.filter { $0.area != .conflicted }, in: git)
                             }
                         }
-                        ForEach(unstaged) { c in row(c) }
+                        outline("changes", tracked)
+                    }
+                    if !untracked.isEmpty {
+                        groupHeader("untracked", "Untracked", untracked.count) {
+                            iconButton("trash", "Delete all untracked files…") { controller.confirmDiscard(untracked, in: git) }
+                            iconButton("plus", "Stage all") { controller.stage(untracked, in: git) }
+                        }
+                        outline("untracked", untracked)
                     }
                 } else {
                     ProgressView().controlSize(.small).padding(.horizontal, 14).padding(.vertical, 6)
@@ -174,6 +186,13 @@ private struct RepoSection: View {
             .buttonStyle(.plain)
             .help(snap?.upstream.map { "Switch branch… (tracks \($0))" } ?? "Switch branch… (not published)")
             Spacer(minLength: 4)
+            if count > 0 && !isCollapsed && (hoveringHeader || showsSync) {
+                iconButton(style == .grouped ? "list.bullet.indent" : "list.bullet",
+                           style == .grouped ? "View as tree" : "Group by folder") {
+                    styleRaw = (style == .grouped ? ChangeOutline.Style.tree : .grouped).rawValue
+                }
+                .foregroundStyle(.secondary)
+            }
             if showsSync {
                 if let busy = git.busy { ProgressView().controlSize(.mini).help(busy) }
                 // Commits/push/pull have no timeout: a hung hook or credential prompt must be cancellable.
@@ -210,26 +229,65 @@ private struct RepoSection: View {
             Button("Pull") { controller.sync(.pull, git) }
             Button("Push") { controller.sync(.push, git) }
             Divider()
+            Button(style == .grouped ? "View as tree" : "Group by folder") {
+                styleRaw = (style == .grouped ? ChangeOutline.Style.tree : .grouped).rawValue
+            }
+            Divider()
             Button("Amend last commit") { git.amend = true }
             Button("Reveal in Finder") { if let r = git.repoRoot { NSWorkspace.shared.activateFileViewerSelecting([r]) } }
         }
     }
 
-    private func groupHeader<B: View>(_ title: String, _ count: Int, @ViewBuilder buttons: () -> B) -> some View {
-        HStack(spacing: 4) {
+    private func toggleKey(_ key: String) {
+        if collapsedKeys.contains(key) { collapsedKeys.remove(key) } else { collapsedKeys.insert(key) }
+    }
+
+    private func groupHeader<B: View>(_ key: String, _ title: String, _ count: Int, @ViewBuilder buttons: () -> B) -> some View {
+        let isCollapsed = collapsedKeys.contains(key)
+        return HStack(spacing: 4) {
+            Image(systemName: "chevron.right")
+                .font(.ui(8, weight: .semibold))
+                .foregroundStyle(.tertiary)
+                .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                .frame(width: 10)
             Text(title.uppercased()).font(.ui(10, weight: .semibold)).foregroundStyle(.secondary)
             Text("\(count)").font(.ui(10).monospacedDigit()).foregroundStyle(.tertiary)
             Spacer(minLength: 4)
             buttons().foregroundStyle(.secondary)
         }
         .frame(height: rowHeight)
-        .padding(.leading, 14)
+        .padding(.leading, 10)
         .padding(.trailing, 8)
+        .padding(.top, 4)
+        .contentShape(Rectangle())
+        .onTapGesture { toggleKey(key) }
     }
 
-    private func row(_ c: GitChange) -> some View {
+    /// A section's files, grouped by folder or as a tree.
+    @ViewBuilder
+    private func outline(_ section: String, _ changes: [GitChange]) -> some View {
+        if !collapsedKeys.contains(section) {
+            let prefix = section + "|"
+            let collapsedFolders = Set(collapsedKeys.lazy.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
+            ForEach(ChangeOutline.rows(changes, style: style, collapsed: collapsedFolders)) { r in
+                switch r.kind {
+                case .file(let c):
+                    row(c, depth: r.depth)
+                case .folder(let path, let name, let inside):
+                    ChangeFolderRow(name: name, path: path, count: inside.count, depth: r.depth,
+                                    isCollapsed: collapsedFolders.contains(path), rowHeight: rowHeight,
+                                    stage: section == "staged" ? nil : { controller.stage(inside.filter { $0.area != .conflicted }, in: git) },
+                                    unstage: section == "staged" ? { controller.unstage(inside, in: git) } : nil,
+                                    discard: section == "staged" ? nil : { controller.confirmDiscard(inside, in: git) },
+                                    deletes: section == "untracked") { toggleKey(prefix + path) }
+                }
+            }
+        }
+    }
+
+    private func row(_ c: GitChange, depth: Int) -> some View {
         let id = (git.repoRoot?.path ?? "") + "|" + c.id
-        return ChangeRow(change: c, isSelected: selection == id, rowHeight: rowHeight,
+        return ChangeRow(change: c, isSelected: selection == id, rowHeight: rowHeight, depth: depth,
                          stage: c.area == .staged ? nil : { controller.stage([c], in: git) },
                          unstage: c.area == .staged ? { controller.unstage([c], in: git) } : nil,
                          discard: c.area == .unstaged || c.area == .untracked ? { controller.confirmDiscard([c], in: git) } : nil)
@@ -284,6 +342,7 @@ private struct ChangeRow: View {
     let change: GitChange
     let isSelected: Bool
     let rowHeight: CGFloat
+    let depth: Int
     let stage: (() -> Void)?
     let unstage: (() -> Void)?
     let discard: (() -> Void)?
@@ -292,13 +351,12 @@ private struct ChangeRow: View {
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: icon).font(.ui(12)).foregroundStyle(.secondary).frame(width: 16)
+            // The name stays in the text color; the status letter carries the color.
             Text(change.fileName)
                 .lineLimit(1)
+                .truncationMode(.middle)
                 .strikethrough(change.code == "D", color: .secondary)
-                .foregroundStyle(color)
-            if !change.directory.isEmpty {
-                Text(change.directory).font(.ui(11)).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.head)
-            }
+                .foregroundStyle(change.code == "D" ? .secondary : .primary)
             Spacer(minLength: 4)
             if hovering {
                 if let discard { iconButton(change.area == .untracked ? "trash" : "arrow.uturn.backward",
@@ -312,7 +370,7 @@ private struct ChangeRow: View {
                 .frame(width: 12)
         }
         .frame(height: rowHeight)
-        .padding(.leading, 22)
+        .padding(.leading, ChangeFolderRow.indent(depth) + 15)
         .padding(.trailing, 8)
         .background(isSelected ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 5))
         .padding(.horizontal, 4)
@@ -351,6 +409,60 @@ private struct ChangeRow: View {
         case "sh", "zsh", "bash": "terminal"
         default: "doc.text"
         }
+    }
+}
+
+/// A folder in a Changes section: chevron, name, file count; stage/unstage/discard on hover.
+private struct ChangeFolderRow: View {
+    let name: String
+    let path: String
+    let count: Int
+    let depth: Int
+    let isCollapsed: Bool
+    let rowHeight: CGFloat
+    let stage: (() -> Void)?
+    let unstage: (() -> Void)?
+    let discard: (() -> Void)?
+    /// Discarding deletes the files (untracked).
+    let deletes: Bool
+    let toggle: () -> Void
+    @State private var hovering = false
+
+    static func indent(_ depth: Int) -> CGFloat { 10 + CGFloat(depth) * 14 }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "chevron.right")
+                .font(.ui(8, weight: .semibold))
+                .foregroundStyle(.tertiary)
+                .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+                .frame(width: 10)
+            Image(systemName: isCollapsed ? "folder" : "folder.fill").font(.ui(11)).foregroundStyle(.secondary).frame(width: 16)
+            Text(name)
+                .font(.ui(12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text("\(count)").font(.ui(10).monospacedDigit()).foregroundStyle(.tertiary)
+            Spacer(minLength: 4)
+            if hovering {
+                Group {
+                    if let discard { iconButton(deletes ? "trash" : "arrow.uturn.backward",
+                                                deletes ? "Delete files in \(name)…" : "Discard changes in \(name)…", action: discard) }
+                    if let stage { iconButton("plus", "Stage \(name)", action: stage) }
+                    if let unstage { iconButton("minus", "Unstage \(name)", action: unstage) }
+                }
+                .foregroundStyle(.secondary)
+            }
+        }
+        .frame(height: rowHeight)
+        .padding(.leading, Self.indent(depth))
+        .padding(.trailing, 8 + 12 + 5)   // lines the buttons up with the file rows' status letters
+        .padding(.horizontal, 4)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: toggle)
+        .onHover { hovering = $0 }
+        .help(path)
     }
 }
 

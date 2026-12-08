@@ -37,7 +37,7 @@ struct SidebarView: View {
         let mode = Binding(get: { controller.ui.sidebarMode }, set: { controller.ui.sidebarMode = $0 })
         // Drawn in SwiftUI rather than as a segmented `Picker`: AppKit's segmented control
         // ignores SwiftUI fonts, and this switch must follow the interface font.
-        return SidebarModeSwitch(mode: mode, changesTitle: changed > 0 ? "Changes \(changed)" : "Changes")
+        return SidebarModeSwitch(mode: mode, changesCount: changed)
         .help(controller.app.keymap.help("Files", "toggle_side_bar") + " / " + controller.app.keymap.help("Changes", "show_changes"))
     }
 
@@ -533,12 +533,12 @@ import FienEditor
 /// A compact two-segment switch (Files / Changes) in the interface font.
 struct SidebarModeSwitch: View {
     @Binding var mode: SidebarMode
-    let changesTitle: String
+    let changesCount: Int
 
     var body: some View {
         HStack(spacing: 2) {
             segment("Files", .files)
-            segment(changesTitle, .changes)
+            segment("Changes", .changes, count: changesCount)
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.08)))
@@ -547,11 +547,16 @@ struct SidebarModeSwitch: View {
         .accessibilityLabel("Sidebar")
     }
 
-    private func segment(_ title: String, _ value: SidebarMode) -> some View {
+    private func segment(_ title: String, _ value: SidebarMode, count: Int = 0) -> some View {
         let selected = mode == value
         return Button { mode = value } label: {
-            Text(title)
-                .font(.ui(.callout, weight: selected ? .semibold : .regular))
+            HStack(spacing: 5) {
+                Text(title).font(.ui(.callout, weight: selected ? .semibold : .regular))
+                // The count reads as a quiet annotation: smaller, lighter, never bold.
+                if count > 0 {
+                    Text("\(count)").font(.ui(11).monospacedDigit()).opacity(0.6)
+                }
+            }
                 .foregroundStyle(selected ? Color.white : Color.primary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 3)
