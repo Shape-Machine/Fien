@@ -36,7 +36,7 @@ public enum PreferencesTab: String, CaseIterable, Sendable {
         switch self {
         case .general: ["session", "hot exit", "restore", "exclude", "files", "search", "gitignore", "terminal", "shell",
                         "large file", "threshold", "limits"]
-        case .editor: ["font", "size", "ligatures", "line height", "tab", "spaces", "indent", "indentation", "wrap",
+        case .editor: ["font", "terminal font", "size", "ligatures", "line height", "tab", "spaces", "indent", "indentation", "wrap",
                        "rulers", "whitespace", "line numbers", "cursor", "blink", "scroll", "brackets", "trim",
                        "newline", "spell", "git gutter", "completion", "suggest", "words"]
         case .appearance: ["dark", "light", "interface font", "ui font", "font", "sidebar font", "row height", "line height", "density", "compact", "layout", "tabs", "vertical tabs", "sidebar", "left", "right", "top", "bottom"]

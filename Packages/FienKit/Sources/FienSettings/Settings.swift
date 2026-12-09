@@ -104,10 +104,12 @@ public struct Settings: Sendable, Hashable {
     public var markdownLivePreview: Bool = true
     // Terminal
     public var terminalShell: String = ""       // "" = $SHELL
-    public var terminalFontSize: Double = 12
+    public var terminalFontSize: Double = 0       // 0 = the editor's font_size
     public var terminalFontFamily: String = ""  // "" = the editor's font_family
     /// The font family terminals draw in: `terminal_font_family`, else the editor's `font_family`.
     public var effectiveTerminalFontFamily: String { terminalFontFamily.isEmpty ? fontFamily : terminalFontFamily }
+    /// The terminal's font size: `terminalFontSize`, or the editor's when that is 0.
+    public var effectiveTerminalFontSize: Double { terminalFontSize > 0 ? terminalFontSize : fontSize }
     // Limits
     public var largeFileThresholdMB: Double = 50
     public var syntaxMaxFileMB: Double = 20

@@ -29,6 +29,24 @@ struct EditorPane: View {
                     NumberRow(title: "Line height", value: store.binding(\.lineHeight), range: 1...3, step: 0.05, fractionDigits: 2)
                     Toggle("Font ligatures", isOn: store.binding(\.fontLigatures))
                 }
+                Section("Terminal font") {
+                    Picker("Font", selection: store.binding(\.terminalFontFamily)) {
+                        Text("Same as editor").tag("")
+                        if !s.terminalFontFamily.isEmpty, !fonts.contains(where: { $0.postScriptName == s.terminalFontFamily }) {
+                            Text(s.terminalFontFamily).tag(s.terminalFontFamily)
+                        }
+                        Divider()
+                        ForEach(fonts, id: \.postScriptName) { f in
+                            Text(f.displayName).tag(f.postScriptName)
+                        }
+                    }
+                    Toggle("Same font size as editor", isOn: Binding(
+                        get: { s.terminalFontSize == 0 },
+                        set: { store.update(\.terminalFontSize, $0 ? 0 : s.fontSize) }))
+                    if s.terminalFontSize > 0 {
+                        NumberRow(title: "Font size", value: store.binding(\.terminalFontSize), range: 6...48, step: 0.5, fractionDigits: 1)
+                    }
+                }
                 Section("Indentation & wrapping") {
                     IntRow(title: "Tab size", value: store.binding(\.tabSize), range: 1...16)
                     Toggle("Insert spaces", isOn: store.binding(\.insertSpaces))

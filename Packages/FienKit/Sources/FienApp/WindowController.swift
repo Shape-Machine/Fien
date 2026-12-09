@@ -519,7 +519,7 @@ public final class WorkspaceWindowController: NSWindowController, NSWindowDelega
             if v.style != st { v.style = st }
         }
         let s = workspace.settings
-        for t in terminals { t.setFont(family: s.effectiveTerminalFontFamily, size: CGFloat(s.terminalFontSize)) }
+        for t in terminals { t.setFont(family: s.effectiveTerminalFontFamily, size: CGFloat(s.effectiveTerminalFontSize)) }
         workspace.lsp.applyOverrides()
     }
 

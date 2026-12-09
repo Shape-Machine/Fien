@@ -113,8 +113,8 @@ extension Settings {
       // ── Terminal ─────────────────────────────────────────────────────────
       // Shell executable for the terminal panel. "" uses $SHELL.
       "terminal_shell": "",
-      // Terminal font size in points.
-      "terminal_font_size": 12,
+      // Terminal font size in points. 0 uses the editor's font_size.
+      "terminal_font_size": 0,
       // Terminal font family. "" uses the editor's font_family.
       "terminal_font_family": "",
 

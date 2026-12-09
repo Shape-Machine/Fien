@@ -116,6 +116,15 @@ import Testing
         #expect(Settings().effectiveTerminalFontFamily == "")
     }
 
+    @Test func terminalFontSizeFollowsTheEditorUnlessSet() throws {
+        let follows = try Settings.parse(Data(#"{ "font_size": 15.5 }"#.utf8))
+        #expect(follows.terminalFontSize == 0)
+        #expect(follows.effectiveTerminalFontSize == 15.5)
+        let own = try Settings.parse(Data(#"{ "font_size": 15.5, "terminal_font_size": 11 }"#.utf8))
+        #expect(own.effectiveTerminalFontSize == 11)
+        #expect(Settings().effectiveTerminalFontSize == Settings().fontSize)
+    }
+
     @Test func jsonKeyForKeyPath() {
         #expect(Settings.jsonKey(for: \Settings.fontSize) == "font_size")
         #expect(Settings.jsonKey(for: \Settings.ensureNewlineAtEOF) == "ensure_newline_at_eof")
