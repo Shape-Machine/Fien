@@ -126,6 +126,7 @@ let package = Package(
         .testTarget(name: "FienSettingsTests", dependencies: ["FienSettings"]),
         .testTarget(name: "FienWorkspaceTests", dependencies: ["FienWorkspace"]),
         .testTarget(name: "FienIPCTests", dependencies: ["FienIPC"]),
+        .testTarget(name: "FienTerminalTests", dependencies: ["FienTerminal"]),
         .testTarget(name: "FienPrefsUITests", dependencies: ["FienPrefsUI"]),
         .testTarget(name: "FienIntelUITests", dependencies: ["FienIntelUI", "FienEditor", "FienLSP", "FienBuffer"]),
     ]

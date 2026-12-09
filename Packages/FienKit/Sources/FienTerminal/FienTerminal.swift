@@ -85,8 +85,35 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate, 
     }
 
     public func terminate() {
+        holding = false
         if isRunning { view.terminate() }
         isRunning = false
+    }
+
+    /// True after the shell exited while its tab stays open (a pinned tab). Return starts a new shell.
+    public private(set) var holding = false {
+        didSet { (view as? FienTerminalView)?.onReturnWhileHeld = holding ? { [weak self] in self?.restart() } : nil }
+    }
+
+    /// Keeps the session after its shell exited: says so in the terminal and waits for Return.
+    public func holdAfterExit(status: Int32?) {
+        guard !isRunning else { return }
+        holding = true
+        view.feed(text: "\r\n\u{1b}[2m" + Self.exitMessage(status: status) + "\u{1b}[0m\r\n")
+    }
+
+    /// The line shown when a held shell exits.
+    nonisolated static func exitMessage(status: Int32?) -> String {
+        if let status, status != 0 { return "Shell exited with status \(status). Press Return to restart." }
+        return "Shell exited. Press Return to restart."
+    }
+
+    /// Starts a new shell in a held session, once the old process has fully wound down.
+    public func restart() {
+        guard holding, let p = view.process, !p.running, !p.windingDown else { return }
+        holding = false
+        view.feed(text: "\r\n")
+        start()
     }
 
     // MARK: LocalProcessTerminalViewDelegate
@@ -146,6 +173,17 @@ final class FienTerminalView: LocalProcessTerminalView {
     required init?(coder: NSCoder) {
         super.init(coder: coder)
         installClipboardGuard()
+    }
+
+    /// Set while the shell has exited and the session waits: input goes nowhere, and Return calls it.
+    var onReturnWhileHeld: (() -> Void)?
+
+    override func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        if let held = onReturnWhileHeld {
+            if data.contains(13) { held() }
+            return
+        }
+        super.send(source: source, data: data)
     }
 
     private func installClipboardGuard() {

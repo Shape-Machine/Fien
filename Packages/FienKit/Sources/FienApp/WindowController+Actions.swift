@@ -390,9 +390,10 @@ extension WorkspaceWindowController {
         let doc = workspace.openTerminalTab()
         terminalSessions[doc.id] = t
         t.onTitleChange = { [weak self] _ in self?.ui.terminalRevision += 1 }
-        t.onExit = { [weak self] _ in
+        t.onExit = { [weak self, weak t] status in
             guard let self, let g = self.workspace.groups.first(where: { $0.tabs.contains { $0.id == doc.id } }) else { return }
-            self.closeTab(doc, in: g, evenIfPinned: true)
+            // A pinned tab stays: its terminal waits for Return to start a new shell.
+            if g.isPinned(doc), let t { t.holdAfterExit(status: status) } else { self.closeTab(doc, in: g, evenIfPinned: true) }
         }
         ui.terminalRevision += 1
         t.start()
